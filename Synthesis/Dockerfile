@@ -24,6 +24,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy application code
 COPY subscriber.py .
 COPY publisher.py .
+COPY snapshot_tile.py .
 COPY synthesis_config.json .
 # The trusted publisher registry. Never copied before, so the image relied on
 # subscriber.py's built-in single-DID fallback — correct today by coincidence.

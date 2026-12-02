@@ -83,7 +83,9 @@ python /app/agent/agent_atproto.py \
 echo ""
 echo "--- [3/3] Publish: posting advisory to Bluesky ---"
 python /app/publisher.py \
-    --synthesis-db "${WORK_DIR}/synthesis.db"
+    --synthesis-db  "${WORK_DIR}/synthesis.db" \
+    --subscriber-db "${WORK_DIR}/subscriber.db" \
+    --publisher-db  "${WORK_DIR}/synth_publisher.db"
 
 # ---------------------------------------------------------------------------
 # Save persistent state back to file share

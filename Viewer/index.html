@@ -563,6 +563,7 @@ input[type=text]:focus { border-color: rgba(86,180,233,.45); outline: none; }
   <a href="https://github.com/cprice-ping/Agentic-Watershed">github.com/cprice-ping/Agentic-Watershed</a>
 </footer>
 
+<!-- tile-snapshot-hook -->
 <script>
 // ---------------------------------------------------------------------------
 // Config
@@ -587,6 +588,17 @@ const SYNTHESIS_DID = "did:plc:clcw2dxrd6qma45gy3oozjwa";
 // Keep these in sync; this file has no server, so it can't read the repo's
 // copy directly.
 let TRUSTED_PUBLISHERS = { "did:plc:ggztd5hjk3cnkhgzdk4rmqan": "napa-node-01" };
+
+// Snapshot mode. Synthesis seals each advisory into a Web Tile: this page,
+// its fonts, and a snapshot.json holding the synthesis record and every
+// source record it cites, published as an ing.dasl.masl record beside the
+// advisory. A tile cannot reach the network, so in it every read below comes
+// from the snapshot instead of a PDS. Synthesis/snapshot_tile.py sets
+// WATERSHED_SNAPSHOT_URL by replacing the tile-snapshot-hook comment above;
+// served normally the hook stays a comment and this page reads live.
+const SNAPSHOT_URL = window.WATERSHED_SNAPSHOT_URL || null;
+let SNAPSHOT = null;
+const LIVE_VIEWER = "https://viewer.watershed-agent.dev";
 
 // ---------------------------------------------------------------------------
 // ATProto helpers — all reads are public/unauthenticated, no backend needed
@@ -629,7 +641,16 @@ async function resolvePds(did) {
   throw new Error(`Unsupported DID method: ${did}`);
 }
 
+function snapshotRecords() {
+  return [SNAPSHOT.synthesis, ...(SNAPSHOT.sources || [])];
+}
+
 async function getRecord(uri) {
+  if (SNAPSHOT) {
+    const rec = snapshotRecords().find(r => r.uri === uri);
+    if (!rec) throw new Error(`Not in this snapshot: ${uri}`);
+    return rec;
+  }
   const { did, collection, rkey } = parseAtUri(uri);
   const pds = await resolvePds(did);
   const url = `${pds}/xrpc/com.atproto.repo.getRecord?repo=${encodeURIComponent(did)}&collection=${encodeURIComponent(collection)}&rkey=${encodeURIComponent(rkey)}`;
@@ -639,6 +660,9 @@ async function getRecord(uri) {
 }
 
 async function listRecords(did, collection, limit = 100) {
+  if (SNAPSHOT) {
+    return snapshotRecords().filter(r => parseAtUri(r.uri).did === did);
+  }
   const pds = await resolvePds(did);
   const url = `${pds}/xrpc/com.atproto.repo.listRecords?repo=${encodeURIComponent(did)}&collection=${encodeURIComponent(collection)}&limit=${limit}`;
   const resp = await fetch(url);
@@ -770,6 +794,7 @@ const NUMERIC_FIELD_LABELS = {
   nearestHotspotConfidence: ["Confidence", ""],
   nearestHotspotFrpMw: ["FRP", "MW"],
   hotspotCount: ["Hotspots (6h)", ""],
+  nearestHotspotKnownSource: ["Known source", ""],
 };
 
 // NWS alert names in effect at observedAt. Absent on every record published
@@ -879,8 +904,16 @@ async function render(uri) {
   html += `<article class="card rise rise-1">`;
   html += `<div class="card-head">`;
   html += `<h1 class="eyebrow">Synthesis Advisory</h1>`;
-  html += `<button class="btn" id="get-current-btn">${ICONS.refresh} Latest</button>`;
+  // In a tile there is no "latest" to fetch: offer the live Viewer instead,
+  // as a link the host may open or not.
+  html += SNAPSHOT
+    ? `<a class="btn" href="${LIVE_VIEWER}/?uri=${encodeURIComponent(uri)}">${ICONS.refresh} Open live</a>`
+    : `<button class="btn" id="get-current-btn">${ICONS.refresh} Latest</button>`;
   html += `</div>`;
+  if (SNAPSHOT) {
+    html += `<p class="meta">Snapshot sealed ${fmtTime(SNAPSHOT.sealedAt)}: the advisory and the
+      records it read, exactly as Synthesis held them. Live copy: ${esc(LIVE_VIEWER)}</p>`;
+  }
 
   if (v.flagged) {
     html += `<div class="flagged-banner">Flagged${v.flagReason ? ` — ${esc(v.flagReason)}` : ""}</div>`;
@@ -895,6 +928,7 @@ async function render(uri) {
 
   html += `<p class="summary">${esc(v.summary || "")}</p>`;
   html += `<p class="meta">${fmtTime(observedAt)}${v.agentModel ? ` · <b>${esc(v.agentModel)}</b>` : ""}</p>`;
+  if (v.notice) html += `<p class="meta">${esc(v.notice)}</p>`;
 
   if (synth.reasoning) {
     html += `<h2 class="eyebrow reasoning-label">Full reasoning</h2>`;
@@ -909,7 +943,7 @@ async function render(uri) {
   html += `</article>`;
 
   app.innerHTML = html;
-  document.getElementById("get-current-btn").addEventListener("click", goToCurrent);
+  document.getElementById("get-current-btn")?.addEventListener("click", goToCurrent);
   for (const chip of app.querySelectorAll(".at-uri-chip")) {
     chip.addEventListener("click", () => chip.classList.toggle("open"));
   }
@@ -1015,8 +1049,9 @@ async function render(uri) {
     const shortfallNote = shortfall > 0
       ? `<p class="empty" style="padding:10px 0 0; text-align:left;">
            ${shortfall} of the ${sourceUris.length} record${sourceUris.length === 1 ? "" : "s"}
-           this advisory cited could not be retrieved. They may have been deleted,
-           or their PDS may be unreachable from this browser.</p>`
+           this advisory cited ${SNAPSHOT
+             ? "were not in the data Synthesis held when this snapshot was sealed."
+             : "could not be retrieved. They may have been deleted, or their PDS may be unreachable from this browser."}</p>`
       : "";
 
     domainSection.innerHTML = `
@@ -1103,6 +1138,20 @@ function renderPrompt(autoFetchError) {
 }
 
 async function main() {
+  if (SNAPSHOT_URL) {
+    try {
+      const resp = await fetch(SNAPSHOT_URL);
+      if (!resp.ok) throw new Error(`snapshot ${resp.status}`);
+      SNAPSHOT = await resp.json();
+      TRUSTED_PUBLISHERS = SNAPSHOT.publishers || TRUSTED_PUBLISHERS;
+      render(SNAPSHOT.synthesis.uri);
+    } catch (err) {
+      document.getElementById("app").innerHTML = `<div class="error">
+        <div class="err-head">Couldn't read this snapshot</div>
+        <div class="err-detail">${esc(err.message)}</div></div>`;
+    }
+    return;
+  }
   try {
     const resp = await fetch("./publishers.json");
     if (resp.ok) TRUSTED_PUBLISHERS = await resp.json();

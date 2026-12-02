@@ -48,6 +48,8 @@ from urllib.parse import quote
 
 import httpx
 
+import snapshot_tile
+
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
@@ -56,6 +58,21 @@ import httpx
 # Laptop/repo:  Synthesis/agent/data/synthesis.db  (agent writes here when run in-tree)
 _DEFAULT_SYNTHESIS_DB = Path(__file__).parent / "agent" / "data" / "synthesis.db"
 _DEFAULT_PUBLISHER_DB = Path(__file__).parent / "data" / "synth_publisher.db"
+_DEFAULT_SUBSCRIBER_DB = Path(__file__).parent / "data" / "subscriber.db"
+
+# The same trusted-publisher list the subscriber reads, carried into the
+# snapshot tile so its Viewer labels nodes without fetching publishers.json.
+_DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
+_PUBLISHERS_PATH = (_DATA_DIR / "publishers.json"
+                    if (_DATA_DIR / "publishers.json").exists()
+                    else Path(__file__).parent / "publishers.json")
+
+
+def trusted_publishers() -> dict:
+    try:
+        return json.loads(_PUBLISHERS_PATH.read_text())
+    except (OSError, ValueError):
+        return {}
 
 BSKY_PDS  = "https://bsky.social"
 LEXICON   = "net.cpricedomain.temp.monitor.observation"
@@ -172,6 +189,11 @@ class BlueskySession:
         log.info("Logged in as %s (DID: %s)", self.handle, self.did)
 
     def create_record(self, collection: str, record: dict) -> str:
+        return self.create_record_full(collection, record)[0]
+
+    def create_record_full(self, collection: str, record: dict) -> tuple[str, str]:
+        """(uri, cid). The snapshot tile records the advisory's CID, so the
+        sealed copy names the exact version it holds."""
         resp = self.client.post(
             "/xrpc/com.atproto.repo.createRecord",
             headers={"Authorization": f"Bearer {self.access_jwt}"},
@@ -179,7 +201,8 @@ class BlueskySession:
                   "record": _atproto_safe_record(record)},
         )
         resp.raise_for_status()
-        return resp.json().get("uri", "")
+        data = resp.json()
+        return data.get("uri", ""), data.get("cid", "")
 
     def create_post(self, text: str, tags: list[str] = None,
                     link_url: str = None, link_label: str = None) -> str:
@@ -395,6 +418,9 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--synthesis-db", type=Path, default=_DEFAULT_SYNTHESIS_DB,
                         help="Path to synthesis.db (default: agent/data/synthesis.db)")
+    parser.add_argument("--subscriber-db", type=Path, default=_DEFAULT_SUBSCRIBER_DB,
+                        help="subscriber.db for this run: the source records the "
+                             "snapshot tile seals (default: data/subscriber.db)")
     parser.add_argument("--publisher-db", type=Path, default=_DEFAULT_PUBLISHER_DB,
                         help="Path to synth_publisher.db (default: data/synth_publisher.db)")
     args = parser.parse_args()
@@ -458,8 +484,13 @@ def main() -> None:
 
         try:
             record = build_synthesis_record(row, observed_at, session.did)
-            record_uri = session.create_record(LEXICON, record)
+            record_uri, record_cid = session.create_record_full(LEXICON, record)
             log.info("Published lexicon record: %s", record_uri)
+
+            # Best effort: returns None and logs on any failure, never raises.
+            snapshot_tile.seal(session, VIEWER_BASE, args.subscriber_db,
+                               trusted_publishers(), record_uri, record_cid,
+                               _atproto_safe_record(record))
 
             post_uri = session.create_post(
                 post_text, tags,
