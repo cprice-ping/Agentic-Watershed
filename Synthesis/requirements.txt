@@ -1,3 +1,4 @@
 anthropic>=0.40.0
 httpx>=0.27.0
 atproto>=0.0.50        # optional — only needed for --firehose mode
+libipld>=3.0           # content addresses for the snapshot tile (snapshot_tile.py)

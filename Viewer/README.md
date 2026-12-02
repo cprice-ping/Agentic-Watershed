@@ -34,6 +34,28 @@ node's DID changes or a new node is added. (Small enough scale that this is
 fine; if the node count grows meaningfully, worth fetching this from a
 public URL instead of duplicating it.)
 
+## Snapshot tiles
+
+Since 2026-12-02 Synthesis also seals each advisory into a
+[Web Tile](https://webtil.es/llms.txt): this page, its fonts, and a
+`snapshot.json` holding the advisory and every record it cites, published as
+`at://<synthesis-did>/ing.dasl.masl/<same rkey as the advisory>`. See
+`Synthesis/snapshot_tile.py`.
+
+A tile cannot reach the network, so this page has a snapshot mode. The
+`<!-- tile-snapshot-hook -->` comment above the main script is replaced in
+the tile by a line setting `WATERSHED_SNAPSHOT_URL`; with it set, every read
+comes from the snapshot and the "Latest" button becomes a link to the live
+Viewer. Served here, the hook stays a comment and nothing changes.
+
+Keep the hook. The publisher fetches this page from the deployed Viewer at
+publish time, and skips the tile (logging why) if the hook is missing.
+
+Live and sealed views differ on purpose. The live page shows what the PDSes
+hold now; the tile shows what Synthesis held when it published, fixed by
+content hash. If they disagree, a record changed or vanished after the
+advisory.
+
 ## Deploying (Cloudflare Workers, static assets)
 
 Cloudflare's dashboard now funnels Git-connected deploys through **Workers &
