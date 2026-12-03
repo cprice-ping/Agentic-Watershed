@@ -74,7 +74,10 @@ main.shell { padding-top: 4px; padding-bottom: 6rem; }
 
 /* Header + wordmark */
 .masthead {
-  padding: 48px 0 28px;
+  /* Top and bottom only: the shorthand used to zero .shell's side gutter,
+     leaving the wordmark flush with the window edge between 640 and 828px. */
+  padding-top: 48px;
+  padding-bottom: 28px;
   position: relative;
   overflow: visible;
 }
@@ -435,7 +438,8 @@ input[type=text]:focus { border-color: rgba(86,180,233,.45); outline: none; }
 .foot {
   border-top: 1px solid var(--hairline);
   margin-top: 56px;
-  padding: 24px 0 40px;
+  padding-top: 24px;
+  padding-bottom: 40px;
   font-size: .78rem;
   color: var(--text-3);
   display: flex;
@@ -446,6 +450,30 @@ input[type=text]:focus { border-color: rgba(86,180,233,.45); outline: none; }
 }
 .foot a { color: var(--text-2); text-decoration: none; }
 .foot a:hover { color: var(--water); }
+
+/* Snapshot (inside a Web Tile): a point-in-time record, often shown small
+   inside something else. The evidence leads; the masthead steps back. */
+body.snapshot .masthead { padding-top: 18px; padding-bottom: 12px; }
+body.snapshot .masthead svg.contour { display: none; }
+body.snapshot .wordmark { font-size: 1.2rem; }
+body.snapshot .foot { margin-top: 28px; padding-top: 14px; padding-bottom: 20px; }
+body.snapshot main.shell { padding-bottom: 1rem; }
+.evidence {
+  border: 1px solid var(--hairline-strong);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 0 0 16px;
+  font-size: .78rem;
+  color: var(--text-2);
+}
+.evidence dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+.evidence dt { color: var(--text-3); }
+.evidence dd { margin: 0; font-family: var(--mono); }
+.evidence dd.id { word-break: break-all; }
+.evidence .check { margin: 10px 0 0; color: var(--text-3); }
+.record-cid { font-family: var(--mono); font-size: .68rem; color: var(--text-3); word-break: break-all; margin-top: 6px; }
+details.fold > summary { cursor: pointer; color: var(--text-3); font-size: .78rem; margin-top: 8px; }
+details.fold > summary:hover { color: var(--water); }
 
 /* Print — a page whose literal job is producing receipts */
 @media print {
@@ -559,7 +587,7 @@ input[type=text]:focus { border-color: rgba(86,180,233,.45); outline: none; }
 </main>
 
 <footer class="shell foot">
-  <span>Agents on a Raspberry Pi in Napa, California, publishing under their own DID.</span>
+  <span>Domain agents on a self-hosted node for Napa Valley, publishing under its own DID; Synthesis reads them and publishes under its own.</span>
   <a href="https://github.com/cprice-ping/Agentic-Watershed">github.com/cprice-ping/Agentic-Watershed</a>
 </footer>
 
@@ -639,6 +667,30 @@ async function resolvePds(did) {
     return svc.serviceEndpoint;
   }
   throw new Error(`Unsupported DID method: ${did}`);
+}
+
+// What makes a tile evidence rather than a screenshot, stated first: when it
+// was sealed, which exact advisory version it holds, whether every record the
+// advisory cited is inside, and how anyone can check that against the source.
+function evidencePanel(uri) {
+  const synth = SNAPSHOT.synthesis || {};
+  const cited = ((synth.value || {}).synthesis || {}).sourceRecords || [];
+  const held = (SNAPSHOT.sources || []).length;
+  const hashed = (SNAPSHOT.sources || []).filter(r => r.cid).length;
+  const complete = cited.length && held === cited.length;
+  return `<section class="evidence" aria-label="Snapshot provenance">
+    <dl>
+      <dt>Sealed</dt><dd>${fmtTime(SNAPSHOT.sealedAt)}</dd>
+      <dt>Advisory</dt><dd class="id">${esc(uri)}</dd>
+      ${synth.cid ? `<dt>Advisory cid</dt><dd class="id">${esc(synth.cid)}</dd>` : ""}
+      <dt>Records read</dt><dd>${held} of ${cited.length} cited${complete ? ", all included" : ""}${
+        hashed ? `; ${hashed} with the cid read` : ""}</dd>
+    </dl>
+    <p class="check">A point-in-time record: the advisory and the observations it read,
+      exactly as Synthesis held them, fixed by content hash. To check a record, ask its
+      PDS for the same at:// URI (com.atproto.repo.getRecord). The same cid means it is
+      the version this advisory read. The live view is ${esc(LIVE_VIEWER)}.</p>
+  </section>`;
 }
 
 function snapshotRecords() {
@@ -910,10 +962,7 @@ async function render(uri) {
     ? `<a class="btn" href="${LIVE_VIEWER}/?uri=${encodeURIComponent(uri)}">${ICONS.refresh} Open live</a>`
     : `<button class="btn" id="get-current-btn">${ICONS.refresh} Latest</button>`;
   html += `</div>`;
-  if (SNAPSHOT) {
-    html += `<p class="meta">Snapshot sealed ${fmtTime(SNAPSHOT.sealedAt)}: the advisory and the
-      records it read, exactly as Synthesis held them. Live copy: ${esc(LIVE_VIEWER)}</p>`;
-  }
+  if (SNAPSHOT) html += evidencePanel(uri);
 
   if (v.flagged) {
     html += `<div class="flagged-banner">Flagged${v.flagReason ? ` — ${esc(v.flagReason)}` : ""}</div>`;
@@ -931,19 +980,22 @@ async function render(uri) {
   if (v.notice) html += `<p class="meta">${esc(v.notice)}</p>`;
 
   if (synth.reasoning) {
-    html += `<h2 class="eyebrow reasoning-label">Full reasoning</h2>`;
-    html += `<div class="reasoning" role="article" aria-label="Full reasoning">${esc(synth.reasoning)}</div>`;
+    const body = `<div class="reasoning" role="article" aria-label="Full reasoning">${esc(synth.reasoning)}</div>`;
+    html += SNAPSHOT
+      ? `<details class="fold"><summary>Full reasoning</summary>${body}</details>`
+      : `<h2 class="eyebrow reasoning-label">Full reasoning</h2>${body}`;
   }
 
   // Provenance footer — the raw record, unfoldable. Full envelope: the
   // real PDS response, including any field this card doesn't render.
   html += rawRecord(synthRecord, "Raw synthesis record");
 
-  html += `<div class="at-uri">${atUriChip(uri)}</div>`;
+  html += `<div class="at-uri">${atUriChip(uri)}<span id="tile-link"></span></div>`;
   html += `</article>`;
 
   app.innerHTML = html;
   document.getElementById("get-current-btn")?.addEventListener("click", goToCurrent);
+  if (!SNAPSHOT) linkSnapshotTile(uri);
   for (const chip of app.querySelectorAll(".at-uri-chip")) {
     chip.addEventListener("click", () => chip.classList.toggle("open"));
   }
@@ -1032,11 +1084,13 @@ async function render(uri) {
       blocks += `<span class="domain-time">${fmtTime(rv.observedAt)}</span>`;
       blocks += `</div>`;
       blocks += `<p class="domain-summary">${esc(rv.summary || "")}</p>`;
-      blocks += renderRules(rv);
-      blocks += renderAlerts(domainBlock);
-      blocks += renderNumericFields(domainBlock);
-      blocks += atUriChip(rec.uri);
-      blocks += rawRecord(rec);
+      const detail = renderRules(rv) + renderAlerts(domainBlock)
+        + renderNumericFields(domainBlock) + atUriChip(rec.uri)
+        + (rec.cid ? `<div class="record-cid">cid ${esc(rec.cid)}</div>` : "")
+        + rawRecord(rec);
+      blocks += SNAPSHOT
+        ? `<details class="fold"><summary>Rules, readings and record</summary>${detail}</details>`
+        : detail;
       blocks += `</div>`;
     });
 
@@ -1050,7 +1104,7 @@ async function render(uri) {
       ? `<p class="empty" style="padding:10px 0 0; text-align:left;">
            ${shortfall} of the ${sourceUris.length} record${sourceUris.length === 1 ? "" : "s"}
            this advisory cited ${SNAPSHOT
-             ? "were not in the data Synthesis held when this snapshot was sealed."
+             ? `${shortfall === 1 ? "was" : "were"} not in the data Synthesis held when this snapshot was sealed.`
              : "could not be retrieved. They may have been deleted, or their PDS may be unreachable from this browser."}</p>`
       : "";
 
@@ -1078,6 +1132,24 @@ async function render(uri) {
         <div class="err-detail">${esc(err.message)}</div>
       </div>`;
   }
+}
+
+// The sealed copy of this advisory, if Synthesis published one: an
+// ing.dasl.masl record under the same rkey (Synthesis/snapshot_tile.py).
+// Asked of the advisory's own PDS rather than assumed, so advisories from
+// before 2026-12-03, and any run whose tile failed, show no link instead of
+// a dead one. appmosphe.re runs the tile; the at:// URI is its address.
+async function linkSnapshotTile(uri) {
+  let did, rkey;
+  try { ({ did, rkey } = parseAtUri(uri)); } catch { return; }
+  try {
+    await getRecord(`at://${did}/ing.dasl.masl/${rkey}`);
+  } catch { return; }
+  const slot = document.getElementById("tile-link");
+  if (!slot) return;
+  const href = `https://appmosphe.re/@${encodeURIComponent(did)}/${encodeURIComponent(rkey)}`;
+  slot.innerHTML = ` · <a href="${href}" style="color:var(--water);"
+    title="This advisory and the records it read, sealed when it was published">Sealed snapshot</a>`;
 }
 
 function goToUri(uri) {
@@ -1143,6 +1215,7 @@ async function main() {
       const resp = await fetch(SNAPSHOT_URL);
       if (!resp.ok) throw new Error(`snapshot ${resp.status}`);
       SNAPSHOT = await resp.json();
+      document.body.classList.add("snapshot");
       TRUSTED_PUBLISHERS = SNAPSHOT.publishers || TRUSTED_PUBLISHERS;
       render(SNAPSHOT.synthesis.uri);
     } catch (err) {

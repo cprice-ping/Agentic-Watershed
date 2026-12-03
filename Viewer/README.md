@@ -51,6 +51,14 @@ Viewer. Served here, the hook stays a comment and nothing changes.
 Keep the hook. The publisher fetches this page from the deployed Viewer at
 publish time, and skips the tile (logging why) if the hook is missing.
 
+In snapshot mode the page also reorders itself for a different job. The
+live page answers "what is the latest?"; the tile answers "what exactly was
+said, and on what?". So a provenance panel comes first: sealed time, the
+advisory's URI and cid, and how many of its cited records are inside, each
+with the cid its PDS reported when Synthesis read it. Reasoning and record
+detail fold away, and the masthead shrinks, because a tile is often shown
+small inside something else.
+
 Live and sealed views differ on purpose. The live page shows what the PDSes
 hold now; the tile shows what Synthesis held when it published, fixed by
 content hash. If they disagree, a record changed or vanished after the
