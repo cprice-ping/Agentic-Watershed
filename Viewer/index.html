@@ -939,11 +939,12 @@ async function render(uri) {
   // real PDS response, including any field this card doesn't render.
   html += rawRecord(synthRecord, "Raw synthesis record");
 
-  html += `<div class="at-uri">${atUriChip(uri)}</div>`;
+  html += `<div class="at-uri">${atUriChip(uri)}<span id="tile-link"></span></div>`;
   html += `</article>`;
 
   app.innerHTML = html;
   document.getElementById("get-current-btn")?.addEventListener("click", goToCurrent);
+  if (!SNAPSHOT) linkSnapshotTile(uri);
   for (const chip of app.querySelectorAll(".at-uri-chip")) {
     chip.addEventListener("click", () => chip.classList.toggle("open"));
   }
@@ -1078,6 +1079,24 @@ async function render(uri) {
         <div class="err-detail">${esc(err.message)}</div>
       </div>`;
   }
+}
+
+// The sealed copy of this advisory, if Synthesis published one: an
+// ing.dasl.masl record under the same rkey (Synthesis/snapshot_tile.py).
+// Asked of the advisory's own PDS rather than assumed, so advisories from
+// before 2026-12-03, and any run whose tile failed, show no link instead of
+// a dead one. appmosphe.re runs the tile; the at:// URI is its address.
+async function linkSnapshotTile(uri) {
+  let did, rkey;
+  try { ({ did, rkey } = parseAtUri(uri)); } catch { return; }
+  try {
+    await getRecord(`at://${did}/ing.dasl.masl/${rkey}`);
+  } catch { return; }
+  const slot = document.getElementById("tile-link");
+  if (!slot) return;
+  const href = `https://appmosphe.re/@${encodeURIComponent(did)}/${encodeURIComponent(rkey)}`;
+  slot.innerHTML = ` · <a href="${href}" style="color:var(--water);"
+    title="This advisory and the records it read, sealed when it was published">Sealed snapshot</a>`;
 }
 
 function goToUri(uri) {
