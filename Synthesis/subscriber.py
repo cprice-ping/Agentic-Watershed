@@ -130,7 +130,11 @@ def init_db(db_path: Path) -> sqlite3.Connection:
             flagged         INTEGER DEFAULT 0,
             flag_reason     TEXT,
             agent_model     TEXT,
-            raw_record      TEXT
+            raw_record      TEXT,
+            -- The record's CID as its PDS reported it: the content hash of
+            -- exactly the version this run read. The snapshot tile carries it
+            -- so a sealed advisory can be checked against the node's PDS.
+            record_cid      TEXT
         );
 
         CREATE INDEX IF NOT EXISTS idx_obs_type_time
@@ -151,6 +155,11 @@ def init_db(db_path: Path) -> sqlite3.Connection:
             lookback_hours REAL NOT NULL
         );
     """)
+    # A database from before record_cid existed (a local run's leftover;
+    # Azure rebuilds it every run) gets the column rather than an error.
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(observations)")}
+    if "record_cid" not in cols:
+        conn.execute("ALTER TABLE observations ADD COLUMN record_cid TEXT")
     conn.commit()
     return conn
 
@@ -172,7 +181,8 @@ def record_fetch_window(conn: sqlite3.Connection, lookback_hours: float) -> None
 
 
 def store_observation(conn: sqlite3.Connection, at_uri: str,
-                      publisher_did: str, record: dict) -> bool:
+                      publisher_did: str, record: dict,
+                      record_cid: str | None = None) -> bool:
     """Store a received observation. Returns True if newly inserted."""
     now = datetime.now(timezone.utc).isoformat()
     node_id = TRUSTED_PUBLISHERS.get(publisher_did, "unknown")
@@ -183,8 +193,8 @@ def store_observation(conn: sqlite3.Connection, at_uri: str,
             INSERT OR IGNORE INTO observations (
                 received_at, at_uri, publisher_did, node_id,
                 observed_at, observation_type, summary, flagged,
-                flag_reason, agent_model, raw_record
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                flag_reason, agent_model, raw_record, record_cid
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 now, at_uri, publisher_did, node_id,
@@ -195,6 +205,7 @@ def store_observation(conn: sqlite3.Connection, at_uri: str,
                 record.get("flagReason", ""),
                 record.get("agentModel"),
                 json.dumps(record),
+                record_cid,
             ),
         )
         conn.commit()
@@ -335,7 +346,8 @@ def fetch_from_publisher(conn: sqlite3.Connection, did: str, node_id: str,
                         pass
 
                 fetched += 1
-                is_new = store_observation(conn, at_uri, did, record)
+                is_new = store_observation(conn, at_uri, did, record,
+                                           item.get("cid"))
                 if is_new:
                     stored += 1
                     log_record(record, node_id, is_new=True)
@@ -475,7 +487,8 @@ def run_firehose(conn: sqlite3.Connection, stop_after: float = None) -> None:
             rkey = op.path.split("/")[-1]
             at_uri = f"at://{publisher_did}/{LEXICON}/{rkey}"
             node_id = TRUSTED_PUBLISHERS.get(publisher_did, publisher_did[:16])
-            is_new = store_observation(conn, at_uri, publisher_did, record)
+            is_new = store_observation(conn, at_uri, publisher_did, record,
+                                       str(record_cid))
             log_record(record, node_id, is_new)
 
     client = FirehoseSubscribeReposClient()

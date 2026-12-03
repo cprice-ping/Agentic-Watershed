@@ -110,20 +110,34 @@ def source_records(subscriber_db: Path, uris: list[str]) -> list[dict]:
         return []
     conn = sqlite3.connect(subscriber_db)
     try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(observations)")}
+        cid_col = "record_cid" if "record_cid" in cols else "NULL"
         marks = ",".join("?" * len(uris))
         rows = conn.execute(
-            f"SELECT at_uri, raw_record FROM observations WHERE at_uri IN ({marks})",
-            uris).fetchall()
+            f"SELECT at_uri, raw_record, {cid_col} FROM observations "
+            f"WHERE at_uri IN ({marks})", uris).fetchall()
     finally:
         conn.close()
-    return [{"uri": uri, "value": json.loads(raw)} for uri, raw in rows if raw]
+    # Each source carries the CID its PDS reported when this run read it:
+    # the content hash of that exact version, so anyone can ask the node's
+    # PDS for the record and see whether it is still the one the advisory
+    # was built on. Omitted rather than null when the subscriber had none.
+    out = []
+    for uri, raw, cid in rows:
+        if not raw:
+            continue
+        rec = {"uri": uri, "value": json.loads(raw)}
+        if cid:
+            rec["cid"] = cid
+        out.append(rec)
+    return out
 
 
 def build_snapshot(record_uri: str, record_cid: str, record: dict,
                    sources: list[dict], publishers: dict) -> bytes:
     """snapshot.json, in the envelope shape the Viewer reads from a PDS."""
     return json.dumps({
-        "version": 1,
+        "version": 2,     # 2: sources carry the CID read (2026-12-03)
         "sealedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "publishers": publishers,
         "synthesis": {"uri": record_uri, "cid": record_cid, "value": record},
