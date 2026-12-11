@@ -475,6 +475,32 @@ body.snapshot main.shell { padding-bottom: 1rem; }
 details.fold > summary { cursor: pointer; color: var(--text-3); font-size: .78rem; margin-top: 8px; }
 details.fold > summary:hover { color: var(--water); }
 
+/* Map — the node's patch, drawn from coordinates rather than tiles: a tile
+   cannot fetch a basemap, and the live page shouldn't need one either. */
+.map-wrap { position: relative; margin-top: 4px; }
+.map-svg { width: 100%; height: auto; display: block; }
+.map-svg .ring { fill: none; stroke: var(--hairline-strong); stroke-dasharray: 3 5; }
+.map-svg .ring-label { fill: var(--text-3); font: 10px var(--mono); }
+.map-svg .valley { fill: none; stroke: var(--river); stroke-width: 3; stroke-linecap: round;
+                   stroke-linejoin: round; opacity: .55; }
+.map-svg .town { fill: var(--text-3); }
+.map-svg .town-label { fill: var(--text-3); font: 10px var(--sans, system-ui); }
+.map-svg .site-label { fill: var(--text-2); font: 10.5px var(--sans, system-ui); }
+.map-svg .site-value { fill: var(--text); font: 600 10.5px var(--mono); }
+.map-svg .home { fill: var(--water); }
+.map-svg .home-halo { fill: none; stroke: var(--water); opacity: .5; }
+.map-svg .known { fill: none; stroke: var(--text-3); stroke-width: 1.5; }
+.map-svg .flame { fill: var(--fire); }
+.map-svg .flame-halo { fill: var(--fire); opacity: .18; }
+.map-svg .incident { fill: none; stroke: var(--bad); stroke-width: 2; }
+.map-svg .wind { stroke: var(--weather); stroke-width: 2; fill: var(--weather); }
+.map-svg .compass { fill: var(--text-3); font: 600 10px var(--mono); }
+@keyframes pulse { 0% { r: 7; opacity: .35; } 100% { r: 22; opacity: 0; } }
+.map-svg .pulse { fill: none; stroke: var(--fire); animation: pulse 2.4s ease-out infinite; }
+.map-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .74rem; color: var(--text-3); margin-top: 8px; }
+.map-legend b { color: var(--text-2); font-weight: 500; }
+.map-note { font-size: .74rem; color: var(--text-3); margin: 8px 0 0; }
+
 /* Print — a page whose literal job is producing receipts */
 @media print {
   :root { --bg: #fff; --ink: #fff; --ink-2: #fff; --text: #111; --text-2: #333; --text-3: #555;
@@ -1070,6 +1096,14 @@ async function render(uri) {
     // still in-window). See CONTEXT.md if this surfaces again.
     allDomainRecords.sort((a, b) => new Date((b.value||{}).observedAt||0) - new Date((a.value||{}).observedAt||0));
 
+    // The map, from the newest record per domain in the same set.
+    const mapSection = document.createElement("section");
+    mapSection.className = "card rise rise-2";
+    mapSection.setAttribute("aria-label", "Map of watched sites and detections");
+    mapSection.innerHTML = `<div class="card-head"><h2 class="eyebrow">Where the node is looking</h2>
+      <span class="head-meta">newest reading per domain</span></div>${renderMap(allDomainRecords)}`;
+    domainSection.before(mapSection);
+
     let blocks = "";
     allDomainRecords.forEach((rec, i) => {
       const rv = rec.value || {};
@@ -1150,6 +1184,180 @@ async function linkSnapshotTile(uri) {
   const href = `https://appmosphe.re/@${encodeURIComponent(did)}/${encodeURIComponent(rkey)}`;
   slot.innerHTML = ` · <a href="${href}" style="color:var(--water);"
     title="This advisory and the records it read, sealed when it was published">Sealed snapshot</a>`;
+}
+
+// ---------------------------------------------------------------------------
+// Map
+// ---------------------------------------------------------------------------
+// Everything here is placed from coordinates the project already holds, so
+// the map is as exact as its sources and no more. From node_config.json:
+// the node's home point, the valley towns along the PurpleAir centerline,
+// and the confirmed fixed heat sources. From the records themselves: each
+// hotspot and incident, placed by the distance and bearing the fire record
+// publishes. Sensor sites are listed with their source; a site with no
+// verified coordinates yet is named in the note under the map, not drawn.
+
+const MAP_HOME = { lat: 38.2975, lon: -122.2869, name: "napa-node-01" };
+const MAP_RADIUS_MI = 55;
+const MAP_RINGS = [[20, "20 mi: any hotspot flags"], [50, "50 mi: high-confidence flags"]];
+const MAP_VALLEY = [   // node_config.json aqi.purpleair.centerline (town centres)
+  [38.1749, -122.2608, "American Canyon"], [38.2975, -122.2869, "Napa"],
+  [38.4016, -122.3608, "Yountville"], [38.4363, -122.4011, "Oakville"],
+  [38.4580, -122.4197, "Rutherford"], [38.5052, -122.4703, "St Helena"],
+  [38.5788, -122.5797, "Calistoga"],
+];
+const MAP_KNOWN_SOURCES = [   // node_config.json fire.known_sources
+  { lat: 38.216, lon: -121.984, name: "Potrero Hills landfill", kind: "landfill" },
+  { lat: 38.159, lon: -122.565, name: "Waste plant, Novato", kind: "waste processing" },
+];
+// Sensor sites the node reads. lat/lon null until taken from the source
+// named: USGS site service, NWS station API, AirNow monitoring-site list.
+const MAP_SITES = [
+  { id: "usgs-11458000", kind: "river", name: "Napa R. near Napa", lat: null, lon: null, source: "USGS 11458000" },
+  { id: "usgs-11456000", kind: "river", name: "Napa R. near St Helena", lat: null, lon: null, source: "USGS 11456000" },
+  { id: "KAPC", kind: "weather", name: "Napa airport (KAPC)", lat: null, lon: null, source: "NWS KAPC" },
+  { id: "Vallejo", kind: "aqi", name: "Vallejo", lat: null, lon: null, source: "AirNow" },
+  { id: "Fairfield", kind: "aqi", name: "Fairfield", lat: null, lon: null, source: "AirNow" },
+  { id: "Vacaville", kind: "aqi", name: "Vacaville", lat: null, lon: null, source: "AirNow" },
+];
+
+// Flat projection in miles around home: exact enough at 55 miles for a
+// picture, and the rings it draws are the rules' own radii.
+const MAP_SIZE = 560, MAP_SCALE = (MAP_SIZE / 2 - 16) / MAP_RADIUS_MI;
+function mapXY(lat, lon) {
+  const x = (lon - MAP_HOME.lon) * 69.17 * Math.cos(MAP_HOME.lat * Math.PI / 180);
+  const y = (lat - MAP_HOME.lat) * 69.0;
+  return [MAP_SIZE / 2 + x * MAP_SCALE, MAP_SIZE / 2 - y * MAP_SCALE];
+}
+function mapFromBearing(distMi, bearingDeg) {
+  const b = Number(bearingDeg) * Math.PI / 180, d = Number(distMi);
+  return [MAP_SIZE / 2 + d * Math.sin(b) * MAP_SCALE, MAP_SIZE / 2 - d * Math.cos(b) * MAP_SCALE];
+}
+function num(v) { const n = Number(v); return Number.isFinite(n) ? n : null; }
+
+function latestByType(records) {
+  const out = {};
+  for (const r of records) {
+    const v = r.value || {};
+    const t = (v.observationType || "").split("#")[1];
+    if (!t) continue;
+    if (!out[t] || new Date(v.observedAt || 0) > new Date(out[t].observedAt || 0)) out[t] = v;
+  }
+  return out;
+}
+
+function renderMap(records) {
+  const latest = latestByType(records);
+  const fire = (latest.fire || {}).fire || {};
+  const aqi = (latest.aqi || {}).aqi || {};
+  const wx = (latest.weather || {}).weather || {};
+  const river = (latest.watershed || {}).watershed || {};
+  const C = MAP_SIZE / 2;
+  let g = "";
+
+  // Rings at the rule radii, and the compass.
+  for (const [r, label] of MAP_RINGS) {
+    g += `<circle class="ring" cx="${C}" cy="${C}" r="${r * MAP_SCALE}"/>`;
+    g += `<text class="ring-label" x="${C + 4}" y="${C - r * MAP_SCALE - 4}">${esc(label)}</text>`;
+  }
+  g += `<text class="compass" x="${C}" y="12" text-anchor="middle">N</text>`;
+
+  // The valley floor, drawn through its towns.
+  const pts = MAP_VALLEY.map(([la, lo]) => mapXY(la, lo));
+  g += `<polyline class="valley" points="${pts.map(p => p.map(n => n.toFixed(1)).join(",")).join(" ")}"/>`;
+  MAP_VALLEY.forEach(([la, lo, name], i) => {
+    if (name === "Napa") return;
+    const [x, y] = pts[i];
+    g += `<circle class="town" cx="${x}" cy="${y}" r="2"/>`;
+    g += `<text class="town-label" x="${x - 6}" y="${y + 3}" text-anchor="end">${esc(name)}</text>`;
+  });
+
+  // Known fixed heat sources: hollow squares, so a detection there reads as
+  // a known thing before it reads as a fire.
+  for (const k of MAP_KNOWN_SOURCES) {
+    const [x, y] = mapXY(k.lat, k.lon);
+    g += `<rect class="known" x="${x - 4}" y="${y - 4}" width="8" height="8"><title>${esc(k.name)} (known ${esc(k.kind)} source)</title></rect>`;
+    g += `<text class="town-label" x="${x}" y="${y + 15}" text-anchor="middle">${esc(k.name)}</text>`;
+  }
+
+  // Sensor sites with verified coordinates, labelled with what they read.
+  const aqiAt = {};
+  if (aqi.pm25Site) aqiAt[aqi.pm25Site] = (aqiAt[aqi.pm25Site] || []).concat(`PM2.5 ${aqi.pm25Aqi ?? "–"}`);
+  if (aqi.ozoneSite) aqiAt[aqi.ozoneSite] = (aqiAt[aqi.ozoneSite] || []).concat(`O3 ${aqi.ozoneAqi ?? "–"}`);
+  const color = { river: "var(--river)", weather: "var(--weather)", aqi: "var(--aqi)" };
+  for (const s of MAP_SITES) {
+    if (s.lat == null || s.lon == null) continue;
+    const [x, y] = mapXY(s.lat, s.lon);
+    let value = "";
+    if (s.kind === "aqi") value = (aqiAt[s.id] || []).join(" · ");
+    if (s.kind === "weather" && num(wx.temperatureF) !== null) value = `${num(wx.temperatureF).toFixed(0)}°F`;
+    g += `<circle cx="${x}" cy="${y}" r="4.5" style="fill:${color[s.kind]}"><title>${esc(s.name)} (${esc(s.source)})</title></circle>`;
+    g += `<text class="site-label" x="${x + 8}" y="${y + 3}">${esc(s.name)}</text>`;
+    if (value) g += `<text class="site-value" x="${x + 8}" y="${y + 15}">${esc(value)}</text>`;
+    // Wind at the station: the arrow points where the air is going.
+    if (s.kind === "weather" && num(wx.windDirectionDeg) !== null && num(wx.windSpeedMph) > 0) {
+      const to = (num(wx.windDirectionDeg) + 180) * Math.PI / 180;
+      const len = 10 + Math.min(num(wx.windSpeedMph), 40) * 0.9;
+      const x2 = x + Math.sin(to) * len, y2 = y - Math.cos(to) * len;
+      g += `<line class="wind" x1="${x}" y1="${y}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"><title>Wind ${esc(String(wx.windSpeedMph))} mph from ${esc(String(wx.windDirectionDeg))}°</title></line>`;
+      g += `<circle class="wind" cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="2.5"/>`;
+    }
+  }
+
+  // Hotspots, by published distance and bearing. Size follows FRP; a pulse
+  // marks one that is not at a known source.
+  const spots = [];
+  if (num(fire.nearestHotspotDistanceMi) !== null && num(fire.nearestHotspotBearingDeg) !== null) {
+    spots.push({ d: num(fire.nearestHotspotDistanceMi), b: num(fire.nearestHotspotBearingDeg),
+                 frp: num(fire.nearestHotspotFrpMw), known: fire.nearestHotspotKnownSource, role: "Nearest hotspot" });
+  }
+  if (num(fire.maxHotspotDistanceMi) !== null && num(fire.maxHotspotBearingDeg) !== null) {
+    spots.push({ d: num(fire.maxHotspotDistanceMi), b: num(fire.maxHotspotBearingDeg),
+                 frp: num(fire.maxHotspotFrpMw), known: fire.maxHotspotKnownSource, role: "Strongest hotspot" });
+  }
+  for (const h of spots) {
+    if (h.d > MAP_RADIUS_MI) continue;
+    const [x, y] = mapFromBearing(h.d, h.b);
+    const r = 3 + Math.min(Math.sqrt(h.frp || 0), 10);
+    if (!h.known) g += `<circle class="pulse" cx="${x}" cy="${y}" r="7"/>`;
+    g += `<circle class="flame-halo" cx="${x}" cy="${y}" r="${r + 5}"/>`;
+    g += `<circle class="flame" cx="${x}" cy="${y}" r="${r}"><title>${esc(h.role)}: ${h.d.toFixed(1)} mi, ${h.frp ?? "?"} MW${h.known ? `, ${esc(h.known)}` : ""}</title></circle>`;
+    // A known source is already labelled by its square; anything else gets
+    // its reading, so the biggest mark on the map says what it is.
+    if (!h.known) {
+      g += `<text class="site-value" x="${x + r + 7}" y="${y - 2}">${h.frp !== null ? `${h.frp.toFixed(1)} MW` : "?"}</text>`;
+      g += `<text class="town-label" x="${x + r + 7}" y="${y + 11}">${esc(h.role.toLowerCase())}, ${h.d.toFixed(0)} mi</text>`;
+    }
+  }
+  if (num(fire.nearestIncidentDistanceMi) !== null && num(fire.nearestIncidentBearingDeg) !== null
+      && num(fire.nearestIncidentDistanceMi) <= MAP_RADIUS_MI) {
+    const [x, y] = mapFromBearing(num(fire.nearestIncidentDistanceMi), num(fire.nearestIncidentBearingDeg));
+    g += `<path class="incident" d="M${x - 6} ${y - 6}L${x + 6} ${y + 6}M${x + 6} ${y - 6}L${x - 6} ${y + 6}"><title>${esc(fire.nearestIncidentName || "Incident")}</title></path>`;
+    g += `<text class="site-label" x="${x + 9}" y="${y + 4}">${esc(fire.nearestIncidentName || "Incident")}</text>`;
+  }
+
+  // The node itself, last so it sits on top.
+  g += `<circle class="home-halo" cx="${C}" cy="${C}" r="9"/><circle class="home" cx="${C}" cy="${C}" r="4.5"><title>${esc(MAP_HOME.name)}</title></circle>`;
+  g += `<text class="site-label" x="${C + 10}" y="${C + 4}">Napa · node</text>`;
+
+  // What the map could not place, said out loud.
+  const unplaced = MAP_SITES.filter(s => s.lat == null || s.lon == null).map(s => s.name);
+  const beyond = spots.filter(h => h.d > MAP_RADIUS_MI);
+  const riverNow = num(river.gageHeightMaxFt) !== null ? ` · river gage max ${num(river.gageHeightMaxFt)} ft` : "";
+  const legend = `<div class="map-legend">
+      <span><b style="color:var(--water)">●</b> node</span>
+      <span><b style="color:var(--fire)">●</b> hotspot (size: FRP)</span>
+      <span><b>□</b> known fixed source</span>
+      <span><b style="color:var(--bad)">✕</b> named incident</span>
+      <span><b style="color:var(--river)">━</b> valley floor</span>
+    </div>`;
+  const notes = [];
+  if (beyond.length) notes.push(`${beyond.map(h => `${h.role} at ${h.d.toFixed(0)} mi`).join(", ")} is beyond the map.`);
+  if (unplaced.length) notes.push(`Not yet placed (coordinates to be taken from their sources): ${unplaced.join(", ")}.`);
+  return `<div class="map-wrap">
+      <svg class="map-svg" viewBox="0 0 ${MAP_SIZE} ${MAP_SIZE}" role="img"
+           aria-label="Map of the node's area: rings at 20 and 50 miles, the valley floor, current hotspots and known sources">${g}</svg>
+    </div>${legend}${notes.length ? `<p class="map-note">${esc(notes.join(" "))}${esc(riverNow)}</p>` : ""}`;
 }
 
 function goToUri(uri) {
