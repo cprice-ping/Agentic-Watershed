@@ -56,6 +56,15 @@ RENDERER_FILES = {
     "/fonts/LICENSE-jetbrains-mono.txt": "text/plain; charset=utf-8",
 }
 
+# Shipped when the Viewer has them, skipped when it does not. The basemap is
+# built once by Viewer/tools/build_basemap.py; the page removes the map
+# image and its credit when the file is absent, so a tile without it is
+# complete, just plainer.
+OPTIONAL_RENDERER_FILES = {
+    "/basemap.jpg": "image/jpeg",
+    "/basemap.txt": "text/plain; charset=utf-8",
+}
+
 _SHA256 = bytes([0x12, 0x20])
 
 
@@ -101,6 +110,13 @@ def fetch_renderer(viewer_base: str) -> dict[str, tuple[bytes, str]] | None:
             r = client.get(f"{viewer_base}{path}")
             r.raise_for_status()
             files[path] = (r.content, ctype)
+        for path, ctype in OPTIONAL_RENDERER_FILES.items():
+            r = client.get(f"{viewer_base}{path}")
+            # A static host may answer a missing file with its index page:
+            # only take what comes back as the type expected.
+            if r.status_code == 200 and r.headers.get(
+                    "content-type", "").split(";")[0] == ctype.split(";")[0]:
+                files[path] = (r.content, ctype)
     return files
 
 
