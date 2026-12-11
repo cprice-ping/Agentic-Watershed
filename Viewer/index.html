@@ -479,6 +479,9 @@ details.fold > summary:hover { color: var(--water); }
    cannot fetch a basemap, and the live page shouldn't need one either. */
 .map-wrap { position: relative; margin-top: 4px; }
 .map-svg { width: 100%; height: auto; display: block; }
+/* The OSM standard style is a daylight map; inverted and muted it sits in
+   this page's night palette without competing with the data drawn on it. */
+.map-svg .basemap { filter: invert(1) hue-rotate(180deg) saturate(.45) brightness(.9) contrast(.85); opacity: .5; }
 .map-svg .ring { fill: none; stroke: var(--hairline-strong); stroke-dasharray: 3 5; }
 .map-svg .ring-label { fill: var(--text-3); font: 10px var(--mono); }
 .map-svg .valley { fill: none; stroke: var(--river); stroke-width: 3; stroke-linecap: round;
@@ -507,6 +510,7 @@ details.fold > summary:hover { color: var(--water); }
           --water: #036; --river: #036; --weather: #7a5200; --aqi: #444; --fire: #a03000;
           --ok: #0a6b3a; --warn: #7a5200; --bad: #a03000;
           --hairline: rgba(0,0,0,.18); --hairline-strong: rgba(0,0,0,.35); }
+  .map-svg .basemap { filter: none; opacity: .6; }
   body { background: #fff; }
   .card { border-color: rgba(0,0,0,.25); box-shadow: none; break-inside: avoid; }
   .flagged-banner, .error { background: #fff; }
@@ -1103,6 +1107,11 @@ async function render(uri) {
     mapSection.innerHTML = `<div class="card-head"><h2 class="eyebrow">Where the node is looking</h2>
       <span class="head-meta">newest reading per domain</span></div>${renderMap(allDomainRecords)}`;
     domainSection.before(mapSection);
+    const basemap = mapSection.querySelector("image.basemap");
+    basemap?.addEventListener("error", () => {
+      basemap.remove();
+      mapSection.querySelector(".osm-credit")?.remove();
+    });
 
     let blocks = "";
     allDomainRecords.forEach((rec, i) => {
@@ -1201,39 +1210,73 @@ const MAP_HOME = { lat: 38.2975, lon: -122.2869, name: "napa-node-01" };
 const MAP_RADIUS_MI = 55;
 const MAP_RINGS = [[20, "20 mi: any hotspot flags"], [50, "50 mi: high-confidence flags"]];
 const MAP_VALLEY = [   // node_config.json aqi.purpleair.centerline (town centres)
-  [38.1749, -122.2608, "American Canyon"], [38.2975, -122.2869, "Napa"],
+  [38.1749, -122.2608, "American Canyon", "below-left"], [38.2975, -122.2869, "Napa"],
   [38.4016, -122.3608, "Yountville"], [38.4363, -122.4011, "Oakville"],
   [38.4580, -122.4197, "Rutherford"], [38.5052, -122.4703, "St Helena"],
   [38.5788, -122.5797, "Calistoga"],
 ];
 const MAP_KNOWN_SOURCES = [   // node_config.json fire.known_sources
-  { lat: 38.216, lon: -121.984, name: "Potrero Hills landfill", kind: "landfill" },
-  { lat: 38.159, lon: -122.565, name: "Waste plant, Novato", kind: "waste processing" },
+  { lat: 38.216, lon: -121.984, name: "Potrero Hills landfill", kind: "landfill", label: "right" },
+  { lat: 38.159, lon: -122.565, name: "Waste plant, Novato", kind: "waste processing", label: "left" },
 ];
-// Sensor sites the node reads. lat/lon null until taken from the source
-// named: USGS site service, NWS station API, AirNow monitoring-site list.
+// Sensor sites the node reads, at the coordinates their sources publish
+// (taken 2026-12-11): USGS site service (dec_lat_va/dec_long_va, NAD83),
+// NWS station API, AirNow monitoring_site_locations.dat. A site set back
+// to null is listed under the map instead of drawn.
 const MAP_SITES = [
-  { id: "usgs-11458000", kind: "river", name: "Napa R. near Napa", lat: null, lon: null, source: "USGS 11458000" },
-  { id: "usgs-11456000", kind: "river", name: "Napa R. near St Helena", lat: null, lon: null, source: "USGS 11456000" },
-  { id: "KAPC", kind: "weather", name: "Napa airport (KAPC)", lat: null, lon: null, source: "NWS KAPC" },
-  { id: "Vallejo", kind: "aqi", name: "Vallejo", lat: null, lon: null, source: "AirNow" },
-  { id: "Fairfield", kind: "aqi", name: "Fairfield", lat: null, lon: null, source: "AirNow" },
-  { id: "Vacaville", kind: "aqi", name: "Vacaville", lat: null, lon: null, source: "AirNow" },
+  { id: "usgs-11458000", kind: "river", name: "Napa R. nr Napa", lat: 38.36821248, lon: -122.3032719, source: "USGS 11458000" },
+  { id: "usgs-11456000", kind: "river", name: "Napa R. nr St Helena", lat: 38.51126405, lon: -122.4557779, source: "USGS 11456000" },
+  { id: "KAPC", kind: "weather", name: "Napa airport (KAPC)", lat: 38.2075, lon: -122.27944, source: "NWS KAPC", label: "left" },
+  { id: "Vallejo", kind: "aqi", name: "Vallejo", lat: 38.102507, lon: -122.237976, source: "AirNow 060950004" },
+  { id: "Fairfield", kind: "aqi", name: "Fairfield", lat: 38.227066, lon: -122.075624, source: "AirNow 060950005", label: "above" },
+  { id: "Vacaville", kind: "aqi", name: "Vacaville", lat: 38.356556, lon: -121.949853, source: "AirNow 060953003" },
 ];
 
-// Flat projection in miles around home: exact enough at 55 miles for a
-// picture, and the rings it draws are the rules' own radii.
-const MAP_SIZE = 560, MAP_SCALE = (MAP_SIZE / 2 - 16) / MAP_RADIUS_MI;
-function mapXY(lat, lon) {
-  const x = (lon - MAP_HOME.lon) * 69.17 * Math.cos(MAP_HOME.lat * Math.PI / 180);
-  const y = (lat - MAP_HOME.lat) * 69.0;
-  return [MAP_SIZE / 2 + x * MAP_SCALE, MAP_SIZE / 2 - y * MAP_SCALE];
+// Web Mercator at OSM zoom MAP_ZOOM, cropped to MAP_RADIUS_MI around home:
+// the same arithmetic as Viewer/tools/build_basemap.py, so the drawing lands
+// exactly on the OpenStreetMap basemap that script builds. Change one and
+// the other must follow.
+const MAP_ZOOM = 9, MAP_SIZE = 560;
+const MAP_SCALE = (MAP_SIZE / 2) / MAP_RADIUS_MI;     // svg units per mile
+function mercPx(lat, lon) {
+  const n = 256 * 2 ** MAP_ZOOM, phi = lat * Math.PI / 180;
+  return [(lon + 180) / 360 * n,
+          (1 - Math.log(Math.tan(phi) + 1 / Math.cos(phi)) / Math.PI) / 2 * n];
 }
+const MAP_CROP = (() => {
+  const [hx, hy] = mercPx(MAP_HOME.lat, MAP_HOME.lon);
+  const mpp = 156543.03392 * Math.cos(MAP_HOME.lat * Math.PI / 180) / 2 ** MAP_ZOOM;
+  const r = MAP_RADIUS_MI * 1609.344 / mpp;
+  return { x0: Math.floor(hx - r), y0: Math.floor(hy - r), size: Math.ceil(2 * r) };
+})();
+function mapXY(lat, lon) {
+  const [px, py] = mercPx(lat, lon), k = MAP_SIZE / MAP_CROP.size;
+  return [(px - MAP_CROP.x0) * k, (py - MAP_CROP.y0) * k];
+}
+// A published distance and bearing, turned back into a place.
 function mapFromBearing(distMi, bearingDeg) {
-  const b = Number(bearingDeg) * Math.PI / 180, d = Number(distMi);
-  return [MAP_SIZE / 2 + d * Math.sin(b) * MAP_SCALE, MAP_SIZE / 2 - d * Math.cos(b) * MAP_SCALE];
+  const R = 3958.8, d = Number(distMi) / R, b = Number(bearingDeg) * Math.PI / 180;
+  const p1 = MAP_HOME.lat * Math.PI / 180, l1 = MAP_HOME.lon * Math.PI / 180;
+  const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(b));
+  const l2 = l1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(p1),
+                             Math.cos(d) - Math.sin(p1) * Math.sin(p2));
+  return mapXY(p2 * 180 / Math.PI, l2 * 180 / Math.PI);
 }
 function num(v) { const n = Number(v); return Number.isFinite(n) ? n : null; }
+
+// Where a mark's label goes. Right is the default; the south end of the
+// valley is crowded (the airport, American Canyon, Fairfield and the
+// landfill sit within a few miles), so those marks name a side instead.
+// Returns the name's anchor and baseline, and the baseline for a value line.
+function mapLabel(x, y, where = "right") {
+  switch (where) {
+    case "left":       return { x: x - 8, y: y - 1, anchor: "end", vy: y + 11 };
+    case "above":      return { x, y: y - 9, anchor: "middle", vy: y + 17 };
+    case "below":      return { x, y: y + 15, anchor: "middle", vy: y + 27 };
+    case "below-left": return { x: x - 5, y: y + 13, anchor: "end", vy: y + 25 };
+    default:           return { x: x + 8, y: y + 3, anchor: "start", vy: y + 15 };
+  }
+}
 
 function latestByType(records) {
   const out = {};
@@ -1252,24 +1295,31 @@ function renderMap(records) {
   const aqi = (latest.aqi || {}).aqi || {};
   const wx = (latest.weather || {}).weather || {};
   const river = (latest.watershed || {}).watershed || {};
-  const C = MAP_SIZE / 2;
+  const [cx, cy] = mapXY(MAP_HOME.lat, MAP_HOME.lon);
   let g = "";
+
+  // OpenStreetMap underneath, from one fixed image built by
+  // Viewer/tools/build_basemap.py and shipped beside this page (and inside
+  // every tile). If it is missing, the error handler removes it and the
+  // drawing stands on its own.
+  g += `<image class="basemap" href="basemap.jpg" x="0" y="0" width="${MAP_SIZE}" height="${MAP_SIZE}" preserveAspectRatio="none"/>`;
 
   // Rings at the rule radii, and the compass.
   for (const [r, label] of MAP_RINGS) {
-    g += `<circle class="ring" cx="${C}" cy="${C}" r="${r * MAP_SCALE}"/>`;
-    g += `<text class="ring-label" x="${C + 4}" y="${C - r * MAP_SCALE - 4}">${esc(label)}</text>`;
+    g += `<circle class="ring" cx="${cx}" cy="${cy}" r="${r * MAP_SCALE}"/>`;
+    g += `<text class="ring-label" x="${cx + 4}" y="${cy - r * MAP_SCALE - 4}">${esc(label)}</text>`;
   }
-  g += `<text class="compass" x="${C}" y="12" text-anchor="middle">N</text>`;
+  g += `<text class="compass" x="${cx}" y="12" text-anchor="middle">N</text>`;
 
   // The valley floor, drawn through its towns.
   const pts = MAP_VALLEY.map(([la, lo]) => mapXY(la, lo));
   g += `<polyline class="valley" points="${pts.map(p => p.map(n => n.toFixed(1)).join(",")).join(" ")}"/>`;
-  MAP_VALLEY.forEach(([la, lo, name], i) => {
+  MAP_VALLEY.forEach(([la, lo, name, where], i) => {
     if (name === "Napa") return;
     const [x, y] = pts[i];
+    const L = where ? mapLabel(x, y, where) : { x: x - 6, y: y + 3, anchor: "end" };
     g += `<circle class="town" cx="${x}" cy="${y}" r="2"/>`;
-    g += `<text class="town-label" x="${x - 6}" y="${y + 3}" text-anchor="end">${esc(name)}</text>`;
+    g += `<text class="town-label" x="${L.x}" y="${L.y}" text-anchor="${L.anchor}">${esc(name)}</text>`;
   });
 
   // Known fixed heat sources: hollow squares, so a detection there reads as
@@ -1277,7 +1327,8 @@ function renderMap(records) {
   for (const k of MAP_KNOWN_SOURCES) {
     const [x, y] = mapXY(k.lat, k.lon);
     g += `<rect class="known" x="${x - 4}" y="${y - 4}" width="8" height="8"><title>${esc(k.name)} (known ${esc(k.kind)} source)</title></rect>`;
-    g += `<text class="town-label" x="${x}" y="${y + 15}" text-anchor="middle">${esc(k.name)}</text>`;
+    const L = mapLabel(x, y, k.label);
+    g += `<text class="town-label" x="${L.x}" y="${L.y}" text-anchor="${L.anchor}">${esc(k.name)}</text>`;
   }
 
   // Sensor sites with verified coordinates, labelled with what they read.
@@ -1292,8 +1343,9 @@ function renderMap(records) {
     if (s.kind === "aqi") value = (aqiAt[s.id] || []).join(" · ");
     if (s.kind === "weather" && num(wx.temperatureF) !== null) value = `${num(wx.temperatureF).toFixed(0)}°F`;
     g += `<circle cx="${x}" cy="${y}" r="4.5" style="fill:${color[s.kind]}"><title>${esc(s.name)} (${esc(s.source)})</title></circle>`;
-    g += `<text class="site-label" x="${x + 8}" y="${y + 3}">${esc(s.name)}</text>`;
-    if (value) g += `<text class="site-value" x="${x + 8}" y="${y + 15}">${esc(value)}</text>`;
+    const L = mapLabel(x, y, s.label);
+    g += `<text class="site-label" x="${L.x}" y="${L.y}" text-anchor="${L.anchor}">${esc(s.name)}</text>`;
+    if (value) g += `<text class="site-value" x="${L.x}" y="${L.vy}" text-anchor="${L.anchor}">${esc(value)}</text>`;
     // Wind at the station: the arrow points where the air is going.
     if (s.kind === "weather" && num(wx.windDirectionDeg) !== null && num(wx.windSpeedMph) > 0) {
       const to = (num(wx.windDirectionDeg) + 180) * Math.PI / 180;
@@ -1337,8 +1389,8 @@ function renderMap(records) {
   }
 
   // The node itself, last so it sits on top.
-  g += `<circle class="home-halo" cx="${C}" cy="${C}" r="9"/><circle class="home" cx="${C}" cy="${C}" r="4.5"><title>${esc(MAP_HOME.name)}</title></circle>`;
-  g += `<text class="site-label" x="${C + 10}" y="${C + 4}">Napa · node</text>`;
+  g += `<circle class="home-halo" cx="${cx}" cy="${cy}" r="9"/><circle class="home" cx="${cx}" cy="${cy}" r="4.5"><title>${esc(MAP_HOME.name)}</title></circle>`;
+  g += `<text class="site-label" x="${cx + 10}" y="${cy + 4}">Napa · node</text>`;
 
   // What the map could not place, said out loud.
   const unplaced = MAP_SITES.filter(s => s.lat == null || s.lon == null).map(s => s.name);
@@ -1346,10 +1398,14 @@ function renderMap(records) {
   const riverNow = num(river.gageHeightMaxFt) !== null ? ` · river gage max ${num(river.gageHeightMaxFt)} ft` : "";
   const legend = `<div class="map-legend">
       <span><b style="color:var(--water)">●</b> node</span>
+      <span><b style="color:var(--river)">●</b> river gauge</span>
+      <span><b style="color:var(--weather)">●</b> weather station</span>
+      <span><b style="color:var(--aqi)">●</b> air monitor</span>
       <span><b style="color:var(--fire)">●</b> hotspot (size: FRP)</span>
       <span><b>□</b> known fixed source</span>
       <span><b style="color:var(--bad)">✕</b> named incident</span>
       <span><b style="color:var(--river)">━</b> valley floor</span>
+      <span class="osm-credit">Basemap © <a href="https://www.openstreetmap.org/copyright" style="color:var(--text-2);">OpenStreetMap contributors</a></span>
     </div>`;
   const notes = [];
   if (beyond.length) notes.push(`${beyond.map(h => `${h.role} at ${h.d.toFixed(0)} mi`).join(", ")} is beyond the map.`);

@@ -103,3 +103,17 @@ cd Viewer && python3 -m http.server 8080
   `bsky.social` both do; worth checking if a future node runs something
   else.
 - `Viewer/publishers.json` needs manual updates — see above.
+
+## Map basemap
+
+The "Where the node is looking" map draws over `basemap.jpg`, a fixed
+OpenStreetMap image built once by `tools/build_basemap.py` (Web Mercator,
+zoom 9, 55 mi around the node). A tile cannot fetch map tiles, so the image
+ships beside this page and `Synthesis/snapshot_tile.py` copies it into each
+tile when the deployed Viewer has it. If it is missing, the page removes the
+image and its credit and the drawing stands on its own.
+
+The projection constants in `tools/build_basemap.py` and in `index.html`
+(`MAP_HOME`, `MAP_RADIUS_MI`, `MAP_ZOOM`) must match, or the drawing will not
+sit on the map. Rebuild the image only when they change. Wherever it is
+shown, it must carry "© OpenStreetMap contributors" (the page does this).
