@@ -1,0 +1,2 @@
+basemap.jpg: OpenStreetMap standard style, zoom 9, 55 mi around 38.2975, -122.2869, built 2026-12-11 by Viewer/tools/build_basemap.py.
+© OpenStreetMap contributors. Data: ODbL (https://www.openstreetmap.org/copyright). Image: CC BY-SA 2.0 (https://creativecommons.org/licenses/by-sa/2.0/).
