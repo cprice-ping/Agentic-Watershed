@@ -254,14 +254,15 @@ before the river responds. Saying the ground is saturated, or wet, requires meas
 rain: precipMm24h, daysSinceMeasurableRain, or several recent rain days in your history.
 Do not infer it from the season or from a high river alone.
 
-DURING AND AFTER A STORM, THE TREND FIELDS SPAN THE EVENT. sevenDayTrend compares the
-newer half of a 7-day window with the older half, so it reads "rising" for days after a
-storm has peaked. The river lines in COMPUTED TRENDS compare the latest reading with the
-earliest in the lookback window, so they also read "rising" when that window started
-before the storm. Neither field gives the current direction once the river has peaked.
-Take the direction from the watershed node's own summary and the most recent readings,
-and say the river is receding from its peak when it is. Do not report this as a
-disagreement between fields; it is how these fields behave, and stating it once is enough.
+THE RIVER'S CURRENT DIRECTION IS recentTrend. It compares each gauge's latest discharge
+with its reading about 6 hours earlier. sevenDayTrend compares the newer half of a week
+with the older half, so it reads "rising" for days after a storm has peaked, and the
+river lines in COMPUTED TRENDS compare the latest reading with the earliest in the
+lookback window, so they also read "rising" when that window began before the storm.
+Neither of those is the current direction, and a difference between them and recentTrend
+is not a disagreement to report. When recentTrend is absent (older records) or
+"unknown", take the direction from the watershed node's own summary and the most recent
+readings. Say the river is receding from its peak when it is.
 
 St Helena is upstream of Napa. A rise at St Helena usually reaches Napa several hours
 later, so St Helena rising while Napa is still flat is an early signal, not a contradiction.
