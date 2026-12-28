@@ -150,7 +150,17 @@
             "stable",
             "unknown"
           ],
-          "description": "Direction of flow over the past 7 days."
+          "description": "Mean discharge over the newer half of the 7 days ending at observedAt against the older half. Says whether this week has been wetter than the one before, not which way the river is going now: after a storm it reads rising for days while the river recedes. Use recentTrend for the current direction."
+        },
+        "recentTrend": {
+          "type": "string",
+          "knownValues": [
+            "rising",
+            "falling",
+            "stable",
+            "unknown"
+          ],
+          "description": "Current direction of flow: each station's latest discharge against its own reading about 6 hours earlier, summed over stations that have both. unknown when no station has both."
         }
       }
     },

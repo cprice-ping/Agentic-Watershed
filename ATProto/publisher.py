@@ -583,6 +583,85 @@ def _fetch_watershed_trend(observed_at: str) -> str:
     return "rising" if delta > 0 else "falling"
 
 
+# Recent trend. sevenDayTrend compares the newer half of a week with the older
+# half, which answers "is this week wetter than last" and so reads "rising" for
+# days after a storm has peaked: it said "rising" on 2026-12-28 with Napa down
+# from 13.28 ft to 4.48 ft. This answers "which way is the river going now":
+# each station's latest discharge against its own reading about
+# RECENT_TREND_HOURS earlier, with the same thresholds as the seven-day trend.
+RECENT_TREND_HOURS = 6.0
+# How far from the target time the earlier reading may be. The collector
+# polls every 15 minutes, so an hour is generous and still means "about 6h".
+RECENT_TREND_TOLERANCE_HOURS = 1.0
+
+
+def _fetch_watershed_recent_trend(observed_at: str) -> str:
+    """Direction of discharge over the last RECENT_TREND_HOURS at observedAt.
+
+    Per station: the newest reading at or before observedAt and no older than
+    READING_MAX_AGE_HOURS, against that station's reading closest to
+    RECENT_TREND_HOURS before it, within RECENT_TREND_TOLERANCE_HOURS. Summed
+    over stations that have both, so a gauge with a gap neither adds to nor
+    subtracts from the total. "unknown" when no station has both.
+    """
+    db_path = DB_PATHS["watershed"]
+    if not db_path.exists():
+        return "unknown"
+
+    end = _anchor(observed_at)
+    start = end - timedelta(hours=READING_MAX_AGE_HOURS + RECENT_TREND_HOURS
+                            + RECENT_TREND_TOLERANCE_HOURS)
+    try:
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT station_id, collected_at, value
+            FROM readings
+            WHERE parameter_code = '00060' AND value IS NOT NULL
+              AND collected_at >= ? AND collected_at <= ?
+            ORDER BY collected_at
+            """,
+            (start.isoformat(), end.isoformat()),
+        ).fetchall()
+        conn.close()
+    except sqlite3.Error:
+        return "unknown"
+
+    series: dict[str, list[tuple[datetime, float]]] = {}
+    for r in rows:
+        t = _parse_iso(r["collected_at"])
+        if t is not None:
+            series.setdefault(r["station_id"], []).append((t, float(r["value"])))
+
+    then_total = now_total = 0.0
+    compared = 0
+    stale_before = end - timedelta(hours=READING_MAX_AGE_HOURS)
+    tolerance = RECENT_TREND_TOLERANCE_HOURS * 3600
+    for points in series.values():
+        t_now, v_now = points[-1]
+        if t_now < stale_before:
+            continue
+        target = t_now - timedelta(hours=RECENT_TREND_HOURS)
+        t_then, v_then = min(points,
+                             key=lambda p: abs((p[0] - target).total_seconds()))
+        if abs((t_then - target).total_seconds()) > tolerance:
+            continue
+        then_total += v_then
+        now_total += v_now
+        compared += 1
+
+    if not compared:
+        return "unknown"
+
+    delta = now_total - then_total
+    threshold = max(TREND_MIN_ABSOLUTE_CHANGE_CFS,
+                    TREND_MIN_RELATIVE_CHANGE * then_total)
+    if abs(delta) < threshold:
+        return "stable"
+    return "rising" if delta > 0 else "falling"
+
+
 def _fetch_aqi_numerics(observed_at: str) -> dict:
     db_path = DB_PATHS["aqi"]
     if not db_path.exists():
@@ -1200,6 +1279,7 @@ def build_watershed_record(row: dict, observed_at: str) -> dict:
     watershed_block: dict = {
         "stationIds": [f"USGS-{sid}" for sid in station_ids],
         "sevenDayTrend": _fetch_watershed_trend(observed_at),
+        "recentTrend": _fetch_watershed_recent_trend(observed_at),
     }
     for field in ("dischargeMinCfs", "dischargeMeanCfs", "dischargeMaxCfs",
                   "gageHeightMinFt", "gageHeightMaxFt"):
