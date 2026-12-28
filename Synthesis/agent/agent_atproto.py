@@ -99,7 +99,30 @@ FALLBACK_MODELS = {"claude-sonnet-5-5"}
 # Encoding thresholds as constants prevents drift — the agent can't argue itself
 # into a looser definition of "confirmed" over successive runs.
 
-FLOOD_ACTION_STAGE_FT = 12.0   # Gage height at which flooding begins to affect low-lying areas
+# NWS flood categories for the two Napa River gauges, in feet of stage, from
+# the California Nevada River Forecast Center (APCC1 = Napa River near Napa,
+# USGS 11458000; SHEC1 = Napa River near St Helena, USGS 11456000), read
+# 2026-12-28. Used for prediction resolution and written into the prompt, so
+# the agent states a peak against the same numbers that resolve it.
+#
+# This replaces FLOOD_ACTION_STAGE_FT = 12.0, which was not a stage NWS uses
+# at either gauge. Under it the 2026-12-27 storm peak (13.28 ft at Napa)
+# counted as flood stage, while the advisory told the public that
+# "flood-stage status is not confirmed in the data".
+NWS_FLOOD_STAGES_FT = {
+    "11458000": {"name": "Napa River near Napa", "nws_id": "APCC1",
+                 "action": 22.0, "minor": 25.0, "moderate": 26.0, "major": 28.0},
+    "11456000": {"name": "Napa River near St Helena", "nws_id": "SHEC1",
+                 "action": 16.0, "minor": 18.0, "moderate": 20.0, "major": 22.0},
+}
+
+# Prediction resolution compares gageHeightMaxFt, the MAXIMUM across both
+# stations, because the watershed record carries no per-station stage. Napa's
+# minor flood stage is used because it is the higher of the two: a gauge at or
+# above it is in flood whichever gauge it is. The cost is that St Helena
+# between 18 and 25 ft (in flood there) does not confirm a prediction. That
+# errs toward an unconfirmed prediction, never a false confirmation.
+FLOOD_STAGE_FT = NWS_FLOOD_STAGES_FT["11458000"]["minor"]
 AQI_USG_THRESHOLD     = 100    # EPA PM2.5 "Unhealthy for Sensitive Groups" threshold
 FIRE_CONFIRM_LEVELS   = frozenset({"high", "extreme"})  # weather.fireRisk values that confirm
 FIRE_CONFIRM_ALERTS   = frozenset({"Red Flag Warning", "Fire Weather Watch"})  # NWS alert names
@@ -193,6 +216,64 @@ LEDGER_VALID_FROM = "2026-09-08T12:00:00+00:00"
 # Provenance separates them, so provenance is what this checks.
 WIND_DATA_VALID_FROM = "2026-09-08T12:00:00+00:00"
 
+def _flood_stage_lines() -> str:
+    out = []
+    for sid, g in NWS_FLOOD_STAGES_FT.items():
+        out.append(
+            f"  - {g['name']} (USGS {sid}, NWS {g['nws_id']}): action {g['action']:g} ft, "
+            f"minor flood {g['minor']:g}, moderate {g['moderate']:g}, major {g['major']:g}")
+    return "\n".join(out)
+
+
+_NAPA = NWS_FLOOD_STAGES_FT["11458000"]
+_STH = NWS_FLOOD_STAGES_FT["11456000"]
+
+_FLOOD_SECTION = f"""FLOOD STAGES ARE KNOWN. NWS flood categories for the two river gauges, in feet of
+gage height:
+{_flood_stage_lines()}
+Any statement about a river level, current or peak, says where it sits against these:
+"peaked at 13.3 ft, about 12 ft below flood stage (25 ft)". Never write that flood stage
+is "not confirmed" or "unknown"; the numbers are here. On 2026-12-27 an advisory told the
+public "flood-stage status is not confirmed in the data" about a peak that was 12 ft
+below flood stage.
+
+FLOOD RISK LEVELS. Set flood_risk from the river first, then let weather move it up:
+  - none: both gauges well below action stage and not rising; no rain or inland flood
+    product expected.
+  - low: the river is up or rising after rain, but both gauges are below action stage
+    (Napa {_NAPA['action']:g} ft, St Helena {_STH['action']:g} ft). A river receding from a peak that stayed
+    below action stage is low, not moderate.
+  - moderate: a gauge is at or above action stage, or an inland Flood Watch covers Napa
+    County.
+  - high: a gauge is at or above minor flood stage (Napa {_NAPA['minor']:g} ft, St Helena {_STH['minor']:g} ft), or
+    a Flood Warning covers Napa County.
+  - extreme: a gauge is at or above major flood stage (Napa {_NAPA['major']:g} ft, St Helena {_STH['major']:g} ft),
+    or above moderate flood stage and still rising.
+Forecast weather (an atmospheric river, a Flood Watch) can raise the level by one step
+before the river responds. Saying the ground is saturated, or wet, requires measured
+rain: precipMm24h, daysSinceMeasurableRain, or several recent rain days in your history.
+Do not infer it from the season or from a high river alone.
+
+DURING AND AFTER A STORM, THE TREND FIELDS SPAN THE EVENT. sevenDayTrend compares the
+newer half of a 7-day window with the older half, so it reads "rising" for days after a
+storm has peaked. The river lines in COMPUTED TRENDS compare the latest reading with the
+earliest in the lookback window, so they also read "rising" when that window started
+before the storm. Neither field gives the current direction once the river has peaked.
+Take the direction from the watershed node's own summary and the most recent readings,
+and say the river is receding from its peak when it is. Do not report this as a
+disagreement between fields; it is how these fields behave, and stating it once is enough.
+
+St Helena is upstream of Napa. A rise at St Helena usually reaches Napa several hours
+later, so St Helena rising while Napa is still flat is an early signal, not a contradiction.
+
+COASTAL FLOOD PRODUCTS ARE NOT RIVER FLOODING. A Coastal Flood Watch, Warning or Advisory
+covers the bay shoreline and tidal areas, not the Napa River at either gauge. Do not count
+one toward flood_risk and do not put it in the summary as part of the river picture. A
+weather-node flood_alert rule that fired only on a coastal product is coastal context, not
+a river finding; mention it in reasoning, not in the summary.
+"""
+
+
 SYSTEM_PROMPT = """You are a cross-domain environmental risk assessment agent for Napa Valley, California.
 
 You receive:
@@ -281,10 +362,7 @@ FIRE RISK compounds when:
   Diablo winds (NE/E offshore flow) are the dominant risk multiplier in autumn. Even moderate
   temps with NE winds warrant elevated vigilance during September–November.
 
-FLOOD RISK compounds when:
-  - Watershed: rising gage height or flow rate, especially rapid rise
-  - Weather: active precipitation, saturated ground, or atmospheric river event
-
+""" + _FLOOD_SECTION + """
 SMOKE is primarily AQI but wind direction matters:
   - NE/E winds + PM2.5 spike = smoke from interior (fire nearby), act now
   - SW winds + PM2.5 = coastal aerosol, likely transient
@@ -300,7 +378,7 @@ FIRE DETECTION (satellite hotspots) directly answers what smoke alone can only i
     even if it hasn't yet shown up as a wind/AQI signal
 
 QUANTITIES YOU MUST NOT INVENT. Every number in your reasoning has to come from
-an observation, a computed trend, or the seasonal calendar in this prompt. Do
+an observation, a computed trend, the seasonal calendar, or the flood stages in this prompt. Do
 not carry a figure forward from your own earlier write-ups and increment it —
 your history is prose you wrote, not measurement, and a counter that grows
 run to run with nothing re-deriving it is fabrication however plausible it
@@ -408,7 +486,8 @@ measure.
 TRAJECTORY SIGNALS to look for across your recent history:
   - Gradual drying trend in humidity over multiple days = fire risk building
   - AQI creeping up over several runs = smoke accumulating, monitor
-  - River flow declining faster than seasonal baseline = drought stress developing
+  - River flow declining faster than seasonal baseline = drought stress developing (dry
+    season only; in the wet season a falling river is the recession after a storm)
   - Wind direction shifting from SW/W to NE/E = offshore flow pattern developing
 
 You must respond in this exact JSON format (no markdown, no extra text):
@@ -811,6 +890,17 @@ def data_age_section(grouped: dict[str, list[dict]],
 DATA_AGE_STALE_HOURS = 3.0
 
 
+# The river notes used to read "flood risk building" for any rise and "normal
+# summer decline / drought stress if rapid" for any fall. On 2026-12-27 the
+# first was printed beside a river that had peaked eight hours earlier and was
+# receding, because the window began before the storm, and the second would
+# have called the recession drought. A start-to-end change does not know
+# whether a peak lies between, so the notes say only what was compared.
+_RIVER_RISE_NOTE = ("higher than at the start of the window; not the current "
+                    "direction if the river peaked in between")
+_RIVER_FALL_NOTE = "lower than at the start of the window"
+
+
 def compute_trends(grouped: dict[str, list[dict]]) -> Optional[str]:
     """Extract numeric metrics from raw domain records and compute deltas
     across the observation window.
@@ -833,9 +923,9 @@ def compute_trends(grouped: dict[str, list[dict]]) -> Optional[str]:
     # roughly comparable; it self-corrects once the window clears the change.
     WATERSHED_METRICS = [
         (("dischargeMeanCfs", "dischargeCfs"), "River discharge", "cfs",
-         "flood risk building",    "normal summer decline / drought stress if rapid"),
+         _RIVER_RISE_NOTE, _RIVER_FALL_NOTE),
         (("gageHeightMaxFt", "gageHeightFt"),  "Gage height",      "ft",
-         "flood risk building",    "normal"),
+         _RIVER_RISE_NOTE, _RIVER_FALL_NOTE),
     ]
     # Weather records published before the lexicon fix carry the collector's
     # raw column names, which weatherData never declared; the snake_case
@@ -1164,7 +1254,7 @@ def _confirms(risk_type: str, block: dict,
 
     if risk_type == "flood":
         gage = _num(block, "gageHeightMaxFt", "gageHeightFt")
-        stage = _num(block, "floodStageThresholdFt") or FLOOD_ACTION_STAGE_FT
+        stage = _num(block, "floodStageThresholdFt") or FLOOD_STAGE_FT
         if gage is not None and gage >= stage:
             return f"gage height {gage:.1f}ft at/above {stage:.1f}ft flood stage"
         return None
