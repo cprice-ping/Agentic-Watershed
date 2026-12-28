@@ -95,7 +95,8 @@ def init_db(conn: sqlite3.Connection) -> None:
             headline        TEXT,
             description     TEXT,
             onset           TEXT,
-            expires         TEXT,
+            ends            TEXT,               -- when the hazard is expected to end
+            expires         TEXT,               -- when this issuance lapses (usually sooner)
             zones           TEXT                -- comma-separated zone list
         );
 
@@ -149,6 +150,14 @@ def _migrate(conn: sqlite3.Connection) -> None:
         )
     """)
     conn.commit()
+
+    # NWS `ends` (hazard end) alongside `expires` (product lapse). Without it
+    # the agent read a Flood Watch as expiring 12/28 15:00 PST while its
+    # headline said it ran through 1/2, and Synthesis called the dates
+    # contradictory. Older rows keep NULL; NWS had the value, we didn't store it.
+    if not any(r[1] == "ends" for r in conn.execute("PRAGMA table_info(alerts)")):
+        conn.execute("ALTER TABLE alerts ADD COLUMN ends TEXT")
+        conn.commit()
 
     name = "2026-09-08-wind-kmh-mistaken-for-ms"
     if conn.execute("SELECT 1 FROM schema_migrations WHERE name = ?",
@@ -388,6 +397,7 @@ def fetch_alerts(client: httpx.Client, conn: sqlite3.Connection) -> int:
             "headline": props.get("headline"),
             "description": (props.get("description") or "")[:2000],  # cap length
             "onset": props.get("onset"),
+            "ends": props.get("ends"),
             "expires": props.get("expires"),
             "zones": zones,
         })
@@ -397,10 +407,10 @@ def fetch_alerts(client: httpx.Client, conn: sqlite3.Connection) -> int:
         """
         INSERT INTO alerts (
             collected_at, alert_id, event, severity, urgency,
-            headline, description, onset, expires, zones
+            headline, description, onset, ends, expires, zones
         ) VALUES (
             :collected_at, :alert_id, :event, :severity, :urgency,
-            :headline, :description, :onset, :expires, :zones
+            :headline, :description, :onset, :ends, :expires, :zones
         )
         """,
         rows,
