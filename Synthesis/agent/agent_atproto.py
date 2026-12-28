@@ -271,6 +271,13 @@ covers the bay shoreline and tidal areas, not the Napa River at either gauge. Do
 one toward flood_risk and do not put it in the summary as part of the river picture. A
 weather-node flood_alert rule that fired only on a coastal product is coastal context, not
 a river finding; mention it in reasoning, not in the summary.
+
+ALERTS IN activeAlerts ARE NAPA COUNTY ALERTS. The weather node requests NWS alerts only for
+its Napa County zones, so a "Flood Watch" in activeAlerts is a Flood Watch NWS issued for
+Napa County. Do not write that county coverage is unstated or unknown. When the node's
+summary and its activeAlerts disagree about which alerts are active, activeAlerts and
+rules_fired are computed from the stored alerts and the summary is prose: report the
+alert as active and note once that the summary missed it.
 """
 
 

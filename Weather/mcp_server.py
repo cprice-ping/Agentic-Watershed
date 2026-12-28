@@ -36,6 +36,7 @@ from agent_runtime import compact_json  # noqa: E402
 # run as a script — it is also imported directly (tests, offline eval).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import flag_rules  # noqa: E402
+from alerts import alerts_in_effect  # noqa: E402
 import thresholds  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -238,35 +239,29 @@ def get_active_alerts() -> str:
     Includes Red Flag Warnings, Fire Weather Watches, Flood Watches, etc.
     An empty result means no active alerts — explicitly note this in your reasoning.
     """
-    # Alerts that haven't expired yet
-    now = datetime.now(timezone.utc).isoformat()
+    # Same list the flood_alert / fire_weather_alert rules evaluate and the
+    # publisher puts in activeAlerts. This used to compare `expires` as a
+    # string against UTC now, which dropped a Flood Watch on 2026-12-28 that
+    # was in effect for another six hours; see alerts.py.
+    #
+    # There used to be a fallback here that returned the ten most recent
+    # alerts "regardless of expiry" when none were in effect, under the same
+    # heading as active ones. An expired alert is not an active one.
     with _db() as conn:
-        # First try to get alerts that haven't expired
-        rows = conn.execute(
-            """
-            SELECT event, severity, urgency, headline, onset, expires, zones
-            FROM alerts
-            WHERE (expires IS NULL OR expires > ?)
-            GROUP BY alert_id
-            ORDER BY collected_at DESC
-            """,
-            (now,),
-        ).fetchall()
-
-        # Fall back to most recent alerts regardless of expiry
-        if not rows:
-            rows = conn.execute(
-                """
-                SELECT event, severity, urgency, headline, onset, expires, zones
-                FROM alerts
-                ORDER BY collected_at DESC
-                LIMIT 10
-                """
-            ).fetchall()
+        rows = alerts_in_effect(conn)
 
     if not rows:
-        return "No active NWS alerts for Napa County. Conditions are not triggering any watches or warnings."
-    return compact_json(_rows_to_dicts(rows))
+        return "No NWS alerts in effect for Napa County."
+    keep = ("event", "severity", "urgency", "headline", "onset", "ends",
+            "expires", "zones")
+    return compact_json({
+        "note": ("Every alert here was issued by NWS for Napa County: the "
+                 "collector requests only the node's Napa County zones. "
+                 "`ends` is when the hazard is expected to end; `expires` is "
+                 "when this issuance lapses and is replaced, usually sooner. "
+                 "Coastal Flood products cover the bay shoreline, not the river."),
+        "alerts": [{k: a.get(k) for k in keep} for a in rows],
+    })
 
 
 def _dry_spell(conn: sqlite3.Connection) -> dict:

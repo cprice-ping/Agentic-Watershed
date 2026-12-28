@@ -36,9 +36,9 @@ from thresholds import (  # noqa: E402
     FIRE_ALERT_EVENTS, FLOOD_ALERT_EVENTS,
 )
 
-# Alert names are stored for display; match case-insensitively.
-_FIRE_ALERT_MATCH  = tuple(e.lower() for e in FIRE_ALERT_EVENTS)
-_FLOOD_ALERT_MATCH = tuple(e.lower() for e in FLOOD_ALERT_EVENTS)
+# Which alerts are in effect, and whether an event name matches, both come
+# from alerts.py so these rules and the agent's tool see the same list.
+from alerts import alerts_in_effect, matches  # noqa: E402
 
 
 class Verdict:
@@ -66,15 +66,21 @@ def evaluate(conn: sqlite3.Connection) -> Verdict:
     # --- Active alerts -----------------------------------------------------
     # Matched on the event name rather than severity: the prompt names these
     # specific products, and severity is set per-alert by the issuing office.
-    alerts = conn.execute(
-        "SELECT DISTINCT event FROM alerts WHERE collected_at >= ?", (cutoff,)
-    ).fetchall()
-    for a in alerts:
-        event = (a["event"] or "").strip()
-        low = event.lower()
-        if any(name in low for name in _FIRE_ALERT_MATCH):
+    #
+    # In effect now, not "collected in the 48h window", and matched exactly.
+    # The window and a substring match together fired flood_alert on
+    # 2026-12-28 for a Coastal Flood Warning that had expired; see alerts.py.
+    # An alert is a state, not a trend: one that has ended is not grounds
+    # for a flag the way a wind event's lull still is.
+    fired_events: set[str] = set()
+    for a in alerts_in_effect(conn):
+        event = a["event"]
+        if event in fired_events:
+            continue
+        fired_events.add(event)
+        if matches(event, FIRE_ALERT_EVENTS):
             v.fire("fire_weather_alert", event)
-        if any(name in low for name in _FLOOD_ALERT_MATCH):
+        if matches(event, FLOOD_ALERT_EVENTS):
             v.fire("flood_alert", event)
 
     # --- Fire weather thresholds ------------------------------------------
