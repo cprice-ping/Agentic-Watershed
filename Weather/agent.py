@@ -86,6 +86,13 @@ $fire_criteria
 Flood flag criteria (also current-or-trend, same reasoning as above):
 $flood_criteria
 
+Precipitation: text_description is the station's own present-weather text
+(e.g. "Light Rain"), and the precip_*_mm columns are measured amounts that
+are often blank. A blank is "no amount reported", not 0 mm. If the text
+reports rain but no amount is reported, say so in those words, attributed
+to the station (e.g. "KAPC reports light rain; no amount measured"), and
+do not also state 0 mm of precipitation for that period.
+
 Be specific about values. Reference actual °F, %, mph readings.
 Note wind direction — offshore (NE/E) winds in Napa are Diablo winds and especially dangerous for fire.
 """

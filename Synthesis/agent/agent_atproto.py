@@ -253,6 +253,11 @@ Forecast weather (an atmospheric river, a Flood Watch) can raise the level by on
 before the river responds. Saying the ground is saturated, or wet, requires measured
 rain: precipMm24h, daysSinceMeasurableRain, or several recent rain days in your history.
 Do not infer it from the season or from a high river alone.
+presentWeather in a weather observation is the station's own text ("Light Rain"),
+not a measurement. Rain there with no precipMm24h, or with daysSinceMeasurableRain
+above 0, means rain was seen but too little to measure (or no amount was reported).
+That is consistent, not a conflict between the summary and the fields, and it does
+not count as measured rain for saturation.
 
 THE RIVER'S CURRENT DIRECTION IS recentTrend. It compares each gauge's latest discharge
 with its reading about 6 hours earlier. sevenDayTrend compares the newer half of a week
@@ -493,7 +498,9 @@ measure.
 
 TRAJECTORY SIGNALS to look for across your recent history:
   - Gradual drying trend in humidity over multiple days = fire risk building
-  - AQI creeping up over several runs = smoke accumulating, monitor
+  - AQI creeping up over several runs = smoke accumulating, monitor. A rise of
+    a few points within Good is ordinary variation, not smoke; the trend
+    section marks changes that small as noise
   - River flow declining faster than seasonal baseline = drought stress developing (dry
     season only; in the wet season a falling river is the recession after a storm)
   - Wind direction shifting from SW/W to NE/E = offshore flow pattern developing
@@ -848,6 +855,14 @@ _DIURNAL_METRICS = {
 }
 _SAME_PHASE_TOLERANCE_H = 3.0
 
+# Smallest change that earns a metric's rise/fall note. Below it the line
+# still gives the numbers and direction, but says the change is noise. On
+# 2026-12-29 PM2.5 went from 21 to 22 AQI at Vallejo, inside Good and under
+# a 24h peak of 34, and the trend called it "smoke accumulating". 10 AQI
+# points is a fifth of a category, about 2.4 ug/m3 of PM2.5 at the low end.
+_MIN_NOTE_DELTA = {("aqi", "pm25Aqi"): 10.0, ("aqi", "ozoneAqi"): 10.0}
+_SMALL_CHANGE_NOTE = "small change, within normal variation; not a trend"
+
 # Which published field names the monitor behind an AQI value (2026-10-10+).
 _SITE_FIELDS = {"pm25Aqi": "pm25Site", "ozoneAqi": "ozoneSite"}
 
@@ -1064,6 +1079,8 @@ def compute_trends(grouped: dict[str, list[dict]]) -> Optional[str]:
             else:
                 direction = "falling"
                 note = fall_note
+            if note and abs(delta) < _MIN_NOTE_DELTA.get((domain, names[0]), 0.0):
+                note = _SMALL_CHANGE_NOTE
 
             pct = f" ({delta / old_val * 100:+.0f}%)" if old_val != 0 else ""
             basis = " vs the same time a day earlier" if diurnal else ""

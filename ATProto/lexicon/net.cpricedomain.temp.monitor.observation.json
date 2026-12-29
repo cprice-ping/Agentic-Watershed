@@ -205,7 +205,12 @@
         },
         "precipMm24h": {
           "type": "string",
-          "description": "Precipitation in millimetres over the last 24 hours. Stringified — DAG-CBOR has no float type."
+          "description": "Precipitation in millimetres over the last 24 hours. Stringified — DAG-CBOR has no float type. Absent when the station reported no amount, which is not the same as 0 mm."
+        },
+        "presentWeather": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "The station's own present-weather text from the NWS observation (textDescription), e.g. 'Light Rain' or 'Mostly Cloudy'. A report of what the station saw, not a measurement: rain here with no precipMm24h means precipitation was observed but no amount was reported (often a trace). Absent when the station gave none."
         },
         "activeAlerts": {
           "type": "array",

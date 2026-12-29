@@ -352,7 +352,9 @@ def get_fire_risk_indicators() -> str:
                 MAX(temperature_f) as max_temp_48h,
                 MAX(wind_speed_mph) as max_wind_48h,
                 MAX(wind_gust_mph) as max_gust_48h,
-                SUM(COALESCE(precip_1h_mm, 0)) as total_precip_48h_mm
+                SUM(precip_1h_mm) as total_precip_48h_mm,
+                COUNT(precip_1h_mm) as precip_readings_48h,
+                COUNT(*) as readings_48h
             FROM observations
             WHERE collected_at >= ?
             """,
@@ -379,6 +381,15 @@ def get_fire_risk_indicators() -> str:
     result = {
         "current": dict(latest),
         f"trend_{int(thresholds.TREND_WINDOW_HOURS)}h": dict(trend) if trend else {},
+        # The total used to COALESCE blanks to 0, so a window in which the
+        # station reported no amounts at all read as "48h precip 0 mm" while
+        # its text said light rain (2026-12-29). Now the total is null when
+        # nothing was reported, and the counts say how much of the window
+        # carried an amount.
+        "precip_note": (
+            "total_precip_48h_mm sums only the hours with a reported amount "
+            "(precip_readings_48h of readings_48h). Null means no amount was "
+            "reported, not 0 mm."),
         "last_significant_rain": (
             dict(last_rain) if last_rain
             else f"None in last {thresholds.DRY_SPELL_LOOKBACK_DAYS} days"
