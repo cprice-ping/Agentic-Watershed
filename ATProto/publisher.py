@@ -275,6 +275,12 @@ _WEATHER_FIELD_MAP = {
     "wind_direction_deg": "windDirectionDeg",
     "wind_gust_mph":      "windGustMph",
     "precip_24h_mm":      "precipMm24h",
+    # The station's present-weather text, e.g. "Light Rain". Published so a
+    # consumer can see where the agent's "light rain" came from: on
+    # 2026-12-29 the Weather summary said light rain with no measured amount,
+    # which is what KAPC reported, and Synthesis read it as a contradiction
+    # because the record carried no trace of the station text.
+    "text_description":   "presentWeather",
 }
 
 
@@ -289,7 +295,8 @@ def _fetch_weather_numerics(observed_at: str) -> dict:
         row = conn.execute(
             """
             SELECT temperature_f, humidity_pct, wind_speed_mph,
-                   wind_direction_deg, wind_gust_mph, precip_24h_mm
+                   wind_direction_deg, wind_gust_mph, precip_24h_mm,
+                   text_description
             FROM observations
             WHERE collected_at >= ? AND collected_at <= ?
             ORDER BY ABS(strftime('%s', collected_at) - strftime('%s', ?))
@@ -1309,6 +1316,10 @@ def build_weather_record(row: dict, observed_at: str) -> dict:
     }
     for field in _WEATHER_FIELD_MAP.values():
         val = numerics.get(field)
+        if field == "presentWeather":
+            if isinstance(val, str) and val.strip():
+                weather_block[field] = _fit(val.strip(), 64)
+            continue
         if val is not None:
             weather_block[field] = _atproto_safe(val)
 
