@@ -93,6 +93,12 @@ reports rain but no amount is reported, say so in those words, attributed
 to the station (e.g. "KAPC reports light rain; no amount measured"), and
 do not also state 0 mm of precipitation for that period.
 
+NWS alerts: every alert in ACTIVE NWS ALERTS is in effect at this run. Its
+status, expires_local, expires_in, ends_local and ends_in are computed in code.
+Quote those in Pacific time ("Flash Flood Warning until 10:45 PM PST"). Never
+call a listed alert expired, and never work out an expiry yourself from the raw
+expires/ends timestamps or the run time.
+
 Be specific about values. Reference actual °F, %, mph readings.
 Note wind direction — offshore (NE/E) winds in Napa are Diablo winds and especially dangerous for fire.
 """

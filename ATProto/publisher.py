@@ -386,15 +386,30 @@ def _fetch_active_alerts(observed_at: str) -> list[str]:
     and its summary both named it. Synthesis reported the contradiction
     and could not resolve it.
     """
+    return [a["event"] for a in _fetch_alerts_in_effect(observed_at)]
+
+
+def _fetch_alerts_in_effect(observed_at: str) -> list[dict]:
+    """The alerts in _fetch_active_alerts, each with its expires and ends.
+
+    One entry per event name, newest poll first, carrying the latest expiry
+    seen for that name. Published as alertsInEffect so a consumer reading the
+    record later can decide for itself, in code, whether each alert is still
+    in effect at its own time. On 2026-12-30 the record gave only names, the
+    summary called a Flash Flood Warning "expired" with 85 minutes left, and
+    Synthesis had nothing but that prose to go on.
+    """
     db_path = DB_PATHS["weather"]
     if not db_path.exists():
         return []
     try:
         conn = sqlite3.connect(db_path)
         conn.row_factory = sqlite3.Row
+        cols = {c[1] for c in conn.execute("PRAGMA table_info(alerts)")}
+        ends_col = "ends" if "ends" in cols else "NULL AS ends"
         rows = conn.execute(
-            """
-            SELECT event, expires, collected_at
+            f"""
+            SELECT event, expires, {ends_col}, collected_at
             FROM alerts
             WHERE collected_at >= ? AND event IS NOT NULL AND event != ''
             ORDER BY collected_at DESC
@@ -406,7 +421,7 @@ def _fetch_active_alerts(observed_at: str) -> list[str]:
         return []
 
     anchor = _anchor(observed_at)
-    events: list[str] = []
+    by_event: dict[str, dict] = {}
     for r in rows:
         expires = _parse_iso(r["expires"])
         if expires is not None and expires < anchor:
@@ -416,9 +431,20 @@ def _fetch_active_alerts(observed_at: str) -> list[str]:
         if seen is not None and seen > anchor:
             continue
         event = r["event"].strip()
-        if event and event not in events:
-            events.append(event)
-    return events
+        if not event:
+            continue
+        entry = {"event": _fit(event, 64)}
+        if expires is not None:
+            entry["expires"] = expires.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        ends = _parse_iso(r["ends"])
+        if ends is not None:
+            entry["ends"] = ends.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        prev = by_event.get(event)
+        if prev is None:
+            by_event[event] = entry
+        elif "expires" in entry and entry["expires"] > prev.get("expires", ""):
+            by_event[event] = {**prev, **entry}
+    return list(by_event.values())
 
 
 # Below this speed the vane is reporting noise, not a pattern.
@@ -434,7 +460,29 @@ DIABLO_ARC_DEG = (22.0, 112.0)
 MARINE_ARC_DEG = (180.0, 300.0)
 
 
-def _wind_pattern(direction_deg, speed_mph) -> str:
+# A Diablo wind is offshore, dry and strong. An offshore-sector wind that is
+# humid or light is published as "offshore". These bounds are looser than the
+# fire-weather flag criteria (Weather/thresholds.py: 25% RH, 15 mph) on
+# purpose, so the label appears as a Diablo event builds, not only at its
+# peak. Chosen 2026-12-30; adjust freely.
+DIABLO_MAX_HUMIDITY_PCT = 40.0
+DIABLO_MIN_SPEED_MPH = 10.0
+DIABLO_MIN_GUST_MPH = 20.0
+
+
+def _diablo_strength(speed, humidity_pct, gust_mph) -> bool:
+    """Dry and strong enough to call offshore flow Diablo. Unknown humidity
+    is not dry: without it the wind is only "offshore"."""
+    rh = _parse_float(humidity_pct)
+    if rh is None or rh > DIABLO_MAX_HUMIDITY_PCT:
+        return False
+    gust = _parse_float(gust_mph)
+    return ((speed is not None and speed >= DIABLO_MIN_SPEED_MPH)
+            or (gust is not None and gust >= DIABLO_MIN_GUST_MPH))
+
+
+def _wind_pattern(direction_deg, speed_mph, humidity_pct=None,
+                  gust_mph=None) -> str:
     """Classify wind pattern from direction and speed.
 
     Deliberately never returns "valley", though the lexicon lists it. Napa
@@ -443,6 +491,10 @@ def _wind_pattern(direction_deg, speed_mph) -> str:
     "unknown" for a sector we can't classify is worth more to a consumer than
     a category that might be wrong — the same reason fireRisk stays absent
     rather than being inferred from the numbers.
+
+    Direction alone is "offshore", not "diablo". A Diablo wind is dry and
+    strong as well as offshore; on 2026-12-30 a 6.9 mph ESE breeze at 93.5%
+    humidity, in rain, was published as "diablo". See _diablo_strength.
     """
     speed = _parse_float(speed_mph)
     if speed is not None and speed < CALM_WIND_MPH:
@@ -452,7 +504,7 @@ def _wind_pattern(direction_deg, speed_mph) -> str:
         return "unknown"
     deg %= 360
     if DIABLO_ARC_DEG[0] <= deg <= DIABLO_ARC_DEG[1]:
-        return "diablo"
+        return "diablo" if _diablo_strength(speed, humidity_pct, gust_mph) else "offshore"
     if MARINE_ARC_DEG[0] <= deg <= MARINE_ARC_DEG[1]:
         return "marine"
     return "unknown"
@@ -1312,8 +1364,11 @@ def build_weather_record(row: dict, observed_at: str) -> dict:
     numerics = _fetch_weather_numerics(observed_at)
     weather_block: dict = {
         "stationId": _NODE_CFG["weather"]["observation_station"],
-        "activeAlerts": _fetch_active_alerts(observed_at),
     }
+    in_effect = _fetch_alerts_in_effect(observed_at)
+    weather_block["activeAlerts"] = [a["event"] for a in in_effect]
+    if in_effect:
+        weather_block["alertsInEffect"] = in_effect
     for field in _WEATHER_FIELD_MAP.values():
         val = numerics.get(field)
         if field == "presentWeather":
@@ -1327,7 +1382,9 @@ def build_weather_record(row: dict, observed_at: str) -> dict:
     # the record already carries, and Synthesis's Diablo branch has had
     # nothing to read since it was written.
     pattern = _wind_pattern(numerics.get("windDirectionDeg"),
-                            numerics.get("windSpeedMph"))
+                            numerics.get("windSpeedMph"),
+                            numerics.get("humidityPct"),
+                            numerics.get("windGustMph"))
     if pattern != "unknown":
         weather_block["windPattern"] = pattern
 

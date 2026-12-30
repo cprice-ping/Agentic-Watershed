@@ -186,7 +186,15 @@ def _db() -> sqlite3.Connection:
 
 
 def _rows_to_dicts(rows) -> list[dict]:
-    return [dict(r) for r in rows]
+    """Rows as dicts. A hotspot's confidence code also gets its meaning
+    (confidence_label), because "n" was being read as low; it is nominal."""
+    out = [dict(r) for r in rows]
+    for d in out:
+        if "confidence" in d:
+            label = thresholds.confidence_label(d["confidence"])
+            if label:
+                d["confidence_label"] = label
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -637,6 +645,10 @@ def get_new_locations() -> str:
                 "note": "no previous observation to compare against",
             })
         fresh = flag_rules.new_locations(conn, last["observed_at"])
+    for d in fresh:
+        label = thresholds.confidence_label(d.get("confidence"))
+        if label:
+            d["confidence_label"] = label
     return compact_json({
         "since": last["observed_at"],
         "new_location_count": len(fresh),

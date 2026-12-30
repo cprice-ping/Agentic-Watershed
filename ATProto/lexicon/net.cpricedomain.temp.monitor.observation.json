@@ -197,11 +197,12 @@
           "knownValues": [
             "marine",
             "diablo",
+            "offshore",
             "valley",
             "calm",
             "unknown"
           ],
-          "description": "Interpreted wind pattern. Diablo (NE/E offshore flow) dramatically increases fire risk. Derived from direction and speed by the publisher; omitted rather than guessed when the sector is ambiguous. 'valley' is never emitted — Napa Valley runs NNW-SSE, so up-valley flow shares a sector with marine air and direction alone cannot separate them."
+          "description": "Interpreted wind pattern. Diablo (NE/E offshore flow that is also dry and strong) dramatically increases fire risk. 'offshore' is a NE/E wind that is humid or light, so not Diablo (since 2026-12-30; before then every NE/E wind above calm was 'diablo'). Derived from direction, speed, gust and humidity by the publisher; omitted rather than guessed when the sector is ambiguous. 'valley' is never emitted — Napa Valley runs NNW-SSE, so up-valley flow shares a sector with marine air and direction alone cannot separate them."
         },
         "precipMm24h": {
           "type": "string",
@@ -218,6 +219,14 @@
             "type": "string"
           },
           "description": "NWS alert event names in effect at observedAt, filtered by each alert's own onset/expires. e.g. ['Red Flag Warning', 'Flood Watch']. An empty array asserts no alert was in effect, not that none were checked."
+        },
+        "alertsInEffect": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#alertInEffect"
+          },
+          "description": "The alerts in activeAlerts, one per event name, each with the times NWS gave for it, so a consumer can decide in code whether each is still in effect at its own time. Every entry was in effect at observedAt. Absent on records published before 2026-12-30 and when no alert was in effect."
         },
         "daysSinceMeasurableRain": {
           "type": "integer",
@@ -237,6 +246,30 @@
             "extreme"
           ],
           "description": "Weather agent's assessment of fire weather risk. Not currently populated: Weather/agent.py returns only summary, flagged and reasoning, so there is no assessment to carry here."
+        }
+      }
+    },
+    "alertInEffect": {
+      "type": "object",
+      "description": "One NWS alert in effect at observedAt.",
+      "required": [
+        "event"
+      ],
+      "properties": {
+        "event": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "NWS event name, e.g. 'Flash Flood Warning'."
+        },
+        "expires": {
+          "type": "string",
+          "format": "datetime",
+          "description": "When this issuance of the product lapses, UTC. Absent when NWS gave none or it would not parse."
+        },
+        "ends": {
+          "type": "string",
+          "format": "datetime",
+          "description": "When NWS expects the hazard to end, UTC. Often later than expires. Absent when NWS gave none."
         }
       }
     },

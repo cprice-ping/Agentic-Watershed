@@ -128,12 +128,12 @@ $flag_criteria
   worth flagging on its own, distinct from a fire risk finding; say plainly
   that hotspot data could not be refreshed and existing hotspot data may be stale
 
-Persistence exception: if the exact same low-confidence hotspot has already
+Persistence exception: if the exact same hotspot, not high-confidence, has already
 been observed and flagged in multiple consecutive prior runs, with no new
 detections nearby, no FRP escalation, and no change in character, it's
 reasonable to stop treating each identical re-observation as newly alarming.
 If you do this, say so explicitly in the summary (e.g. "previously-flagged
-persistent low-confidence hotspot, unchanged, not re-flagging") — don't
+persistent nominal-confidence hotspot, unchanged, not re-flagging") — don't
 silently downgrade it without explanation. A genuinely new detection within
 $near_mi miles always flags, regardless of how many old persistent ones exist.
 
@@ -189,6 +189,9 @@ or persistent. Leave the threat judgement to Synthesis, and do not assert a
 danger to Napa Valley that this data cannot establish.
 
 Be specific about values. Reference actual distances, confidence levels, and FRP.
+Confidence: quote confidence_label, not the raw code. VIIRS "l" is low, "n" is
+nominal (the middle level, and the most common) and "h" is high. Never call an
+"n" detection low-confidence.
 If no hotspots are detected in range, say so plainly — a clear 'none detected' is
 as useful as an alert, especially when correlated against AQI showing smoke with
 no identified local source.

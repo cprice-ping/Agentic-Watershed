@@ -36,7 +36,7 @@ from agent_runtime import compact_json  # noqa: E402
 # run as a script — it is also imported directly (tests, offline eval).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import flag_rules  # noqa: E402
-from alerts import alerts_in_effect  # noqa: E402
+from alerts import alert_status, alerts_in_effect, local_time  # noqa: E402
 import thresholds  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -247,20 +247,33 @@ def get_active_alerts() -> str:
     # There used to be a fallback here that returned the ten most recent
     # alerts "regardless of expiry" when none were in effect, under the same
     # heading as active ones. An expired alert is not an active one.
+    #
+    # Each alert also carries a status and Pacific times computed here. The
+    # raw `expires` has an offset ("-08:00") and the run clock is UTC, and on
+    # 2026-12-30 the agent called a Flash Flood Warning with 85 minutes left
+    # "expired"; see alerts.alert_status.
+    now = datetime.now(timezone.utc)
     with _db() as conn:
-        rows = alerts_in_effect(conn)
+        rows = alerts_in_effect(conn, at=now)
 
     if not rows:
         return "No NWS alerts in effect for Napa County."
     keep = ("event", "severity", "urgency", "headline", "onset", "ends",
             "expires", "zones")
     return compact_json({
+        "checked_at_local": local_time(now),
         "note": ("Every alert here was issued by NWS for Napa County: the "
                  "collector requests only the node's Napa County zones. "
-                 "`ends` is when the hazard is expected to end; `expires` is "
-                 "when this issuance lapses and is replaced, usually sooner. "
-                 "Coastal Flood products cover the bay shoreline, not the river."),
-        "alerts": [{k: a.get(k) for k in keep} for a in rows],
+                 "Every alert listed is IN EFFECT at checked_at_local: status, "
+                 "expires_local, expires_in, ends_local and ends_in are "
+                 "computed in code. Quote them; never describe a listed alert "
+                 "as expired, and do not work out expiry from the raw "
+                 "timestamps. `ends` is when the hazard is expected to end; "
+                 "`expires` is when this issuance lapses and is replaced, "
+                 "usually sooner. Coastal Flood products cover the bay "
+                 "shoreline, not the river."),
+        "alerts": [{**{k: a.get(k) for k in keep}, **alert_status(a, now)}
+                   for a in rows],
     })
 
 
