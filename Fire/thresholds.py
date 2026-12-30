@@ -54,6 +54,26 @@ FAR_DISTANCE_MI  = 50.0   # high-confidence only
 HIGH_CONFIDENCE_LETTER  = "h"
 HIGH_CONFIDENCE_NUMERIC = 80
 
+# What each VIIRS letter means, in FIRMS's own words. "n" is nominal, the
+# middle level, not low: on 2026-12-30 four "n" detections were published as
+# "low-confidence" by the fire agent and then by Synthesis.
+VIIRS_CONFIDENCE_LABELS = {"l": "low", "n": "nominal", "h": "high"}
+
+
+def confidence_label(value) -> str | None:
+    """'low', 'nominal' or 'high' for a VIIRS letter; MODIS 0-100 banded
+    as FIRMS does (below 30 low, 30-79 nominal, 80+ high). None if unreadable."""
+    c = str(value if value is not None else "").strip().lower()
+    if c in VIIRS_CONFIDENCE_LABELS:
+        return VIIRS_CONFIDENCE_LABELS[c]
+    try:
+        n = float(c)
+    except ValueError:
+        return None
+    if n >= HIGH_CONFIDENCE_NUMERIC:
+        return "high"
+    return "nominal" if n >= 30 else "low"
+
 # A reading at or above this percentile of the collector's own FRP history is
 # worth calling unusual. Below it, it is an ordinary detection for this area
 # however large the raw number looks.

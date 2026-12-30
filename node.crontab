@@ -47,13 +47,20 @@
 # called the overnight cooldown "fire risk easing". 09:30 also suits Fire:
 # VIIRS passes around 01:30 and 13:30 local, and NRT data lands about three
 # hours later. Staggered by ten minutes so the agents don't start together.
-0 3,9,15,21 * * * /app/run-job.sh /app/AQI/agent.py
+#
+# No agent starts on its own collector's minute (2026-12-30). AQI ran at :00
+# and Fire at :30, the same minutes as their */30 collectors. On 2026-12-29
+# 21:00 PST the AQI agent read the 20:30 poll (PM2.5 AQI 7) while the 21:00
+# poll (AQI 17) was being stored, and the publisher, which takes the reading
+# nearest the observation's time, published 17 beside a summary saying 7.
+# Five minutes later the collector has finished, so agent and record agree.
+5 3,9,15,21 * * * /app/run-job.sh /app/AQI/agent.py
 10 9,21 * * * /app/run-job.sh /app/River/agent.py
 20 9,21 * * * /app/run-job.sh /app/Weather/agent.py
-30 9,21 * * * /app/run-job.sh /app/Fire/agent.py
+35 9,21 * * * /app/run-job.sh /app/Fire/agent.py
 
 # === ATProto publisher ===
-# :55, 25 minutes after the Fire agent starts. supercronic runs separate
+# :55, 20 minutes after the Fire agent starts. supercronic runs separate
 # jobs concurrently, so an agent still running at publish time misses this
 # publish and is picked up six hours later — after Synthesis has run.
 55 3,9,15,21 * * * /app/run-job.sh /app/ATProto/publisher.py

@@ -284,6 +284,20 @@ Napa County. Do not write that county coverage is unstated or unknown. When the 
 summary and its activeAlerts disagree about which alerts are active, activeAlerts and
 rules_fired are computed from the stored alerts and the summary is prose: report the
 alert as active and note once that the summary missed it.
+
+WHETHER AN ALERT IS IN EFFECT IS COMPUTED. The NWS ALERT STATUS section gives each alert's
+status at this run and its expiry in Pacific time, worked out in code. Use it. Never call
+an alert expired, or still in effect, from a summary's prose or from your own arithmetic
+on timestamps. If a summary calls an alert expired and the section says IN EFFECT, report
+it as in effect and say once that the summary is wrong. On 2026-12-30 a record written at
+22:31 PST repeated a summary that called a Flash Flood Warning expiring at 22:45 PST
+"expired".
+
+A PULSE IS "STRONGER" ONLY ONCE IT IS HIGHER. Do not call a rise bigger, stronger or larger
+than an earlier event, or say it has passed an earlier peak, while both gauges are still
+below that peak's stage and flow. Say it is approaching the earlier peak, with both
+numbers. A Flood Watch or a steep rise makes a higher peak possible; it does not make one
+measured.
 """
 
 
@@ -372,7 +386,10 @@ FIRE RISK compounds when:
   - Weather: high temp (≥90°F), low humidity (≤25%), wind ≥15mph, especially NE/E (Diablo winds)
   - AQI: PM2.5 rising or elevated — may indicate fire already started upwind
   - Watershed: low river flow (summer base conditions reduce firefighting water availability)
-  Diablo winds (NE/E offshore flow) are the dominant risk multiplier in autumn. Even moderate
+  Diablo winds (NE/E offshore flow that is also dry and strong) are the dominant risk
+  multiplier in autumn. windPattern "offshore" is a NE/E wind that is humid or light: not
+  Diablo. Records before 2026-12-30 used "diablo" for any NE/E wind above calm; when the
+  COMPUTED TRENDS line says a "diablo" wind is too humid or light, do not call it Diablo. Even moderate
   temps with NE winds warrant elevated vigilance during September–November.
 
 """ + _FLOOD_SECTION + """
@@ -415,6 +432,12 @@ was described here as "well beyond anything previously reported in FRP
 magnitude" when the node's own table already held a 64 MW detection two weeks
 earlier and a 53 MW one nine miles out — it was the highest of seven
 comparable events in two months, roughly 3% above the prior peak.
+
+HOTSPOT CONFIDENCE IS FIRMS'S CODE. The fire source is VIIRS, where nearestHotspotConfidence
+and maxHotspotConfidence are "l" (low), "n" (nominal) or "h" (high). "n" is nominal, the
+middle level, not low: say "nominal-confidence". A number (MODIS) is 0-100: under 30 low,
+30-79 nominal, 80 and up high. If a fire summary calls an "n" detection low-confidence,
+use nominal and say once that the summary misread the code.
 
 NEAREST AND STRONGEST ARE DIFFERENT HOTSPOTS. nearestHotspot* describes the
 closest detection; maxHotspot* describes the most energetic one in the same
@@ -847,6 +870,29 @@ def _is_diablo(deg: float) -> bool:
     return 22 <= deg <= 112
 
 
+# A Diablo wind is offshore, dry and strong. Mirrors the publisher's
+# DIABLO_* bounds (ATProto/publisher.py); a separate deployment, so a
+# separate copy. Until 2026-12-30 the publisher labelled every NE/E wind
+# above calm "diablo", and a 6.9 mph ESE breeze at 93.5% humidity in rain
+# reached a synthesis record as Diablo.
+DIABLO_MAX_HUMIDITY_PCT = 40.0
+DIABLO_MIN_SPEED_MPH = 10.0
+DIABLO_MIN_GUST_MPH = 20.0
+
+
+def _diablo_conditions(raw: dict) -> Optional[bool]:
+    """True if an offshore wind in *raw* is also dry and strong enough to be
+    Diablo, False if it is not, None if humidity or speed is missing."""
+    rh = _num(raw, "humidityPct", "humidity_pct")
+    speed = _num(raw, "windSpeedMph", "wind_speed_mph")
+    gust = _num(raw, "windGustMph", "wind_gust_mph")
+    if rh is None or (speed is None and gust is None):
+        return None
+    return rh <= DIABLO_MAX_HUMIDITY_PCT and (
+        (speed is not None and speed >= DIABLO_MIN_SPEED_MPH)
+        or (gust is not None and gust >= DIABLO_MIN_GUST_MPH))
+
+
 # Quantities with a daily cycle. Compared only with a reading from about the
 # same time of day; see compute_trends.
 _DIURNAL_METRICS = {
@@ -907,6 +953,80 @@ def data_age_section(grouped: dict[str, list[dict]],
     if not lines:
         return None
     return "=== DATA AGE (computed at run time) ===\n" + "\n".join(lines)
+
+
+def _pacific(dt: datetime) -> str:
+    try:
+        from zoneinfo import ZoneInfo
+        return dt.astimezone(ZoneInfo("America/Los_Angeles")).strftime(
+            "%I:%M %p %Z %b %d").lstrip("0")
+    except Exception:          # no tz database: say UTC rather than guess
+        return dt.astimezone(timezone.utc).strftime("%H:%M UTC %b %d")
+
+
+def alert_status_section(grouped: dict[str, list[dict]],
+                         now: Optional[datetime] = None) -> Optional[str]:
+    """Whether each NWS alert in the newest weather record is in effect now.
+
+    On 2026-12-30 the weather summary called a Flash Flood Warning "expired
+    12/29 22:45 PST" at 21:20 PST, and this agent repeated it in a record
+    written at 22:31 PST. By the record's own times the warning had minutes
+    left. Whether a time has passed is arithmetic across UTC and Pacific
+    offsets, so it is done here and the model is told the answer.
+
+    alertsInEffect (2026-12-30+) carries each alert's expires and ends. Older
+    records carry names only, so those alerts are reported as in effect at
+    the weather observation, with no expiry to check.
+    """
+    now = now or datetime.now(timezone.utc)
+    records = grouped.get("weather") or []
+    newest, newest_t = None, None
+    for r in records:
+        t = _parse_obs_time(r.get("observed_at"))
+        if t is not None and (newest_t is None or t > newest_t):
+            newest, newest_t = r, t
+    if newest is None:
+        return None
+    try:
+        raw = json.loads(newest.get("raw_record") or "{}")
+    except (TypeError, ValueError):
+        raw = {}
+    block = raw.get("weather") or {}
+    names = [str(a).strip() for a in (block.get("activeAlerts") or []) if str(a).strip()]
+    detailed = [a for a in (block.get("alertsInEffect") or []) if isinstance(a, dict)
+                and str(a.get("event") or "").strip()]
+    head = (f"=== NWS ALERT STATUS (computed at {_pacific(now)}, from the weather "
+            f"observation taken {_pacific(newest_t)}) ===")
+    if not names and not detailed:
+        return head + "\nNo NWS alert was in effect at the weather observation."
+
+    def _when(label: str, value) -> Optional[str]:
+        t = _parse_obs_time(value) if value else None
+        if t is None:
+            return None
+        mins = (t - now).total_seconds() / 60.0
+        h, m = divmod(int(round(abs(mins))), 60)
+        span = f"{h} h {m} min" if h else f"{m} min"
+        return (f"{label} {_pacific(t)}, {span} from now" if mins >= 0
+                else f"{label} {_pacific(t)}, {span} ago")
+
+    lines = []
+    covered = set()
+    for a in detailed:
+        event = str(a["event"]).strip()
+        covered.add(event)
+        expires = _parse_obs_time(a.get("expires")) if a.get("expires") else None
+        status = ("EXPIRED since the weather observation (NWS may have extended "
+                  "or reissued it; the next weather observation will say)"
+                  if expires is not None and expires < now else "IN EFFECT")
+        parts = [p for p in (_when("expires", a.get("expires")),
+                             _when("hazard ends", a.get("ends"))) if p]
+        lines.append(f"{event}: {status}" + (f" ({'; '.join(parts)})" if parts else ""))
+    for event in names:
+        if event not in covered:
+            lines.append(f"{event}: in effect at the weather observation; "
+                         "expiry not published in this record")
+    return head + "\n" + "\n".join(lines)
 
 
 # Older than this, a domain's newest observation is not "current conditions".
@@ -1100,7 +1220,12 @@ def compute_trends(grouped: dict[str, list[dict]]) -> Optional[str]:
             new_c = _deg_to_compass(float(new_wd))
             diablo_note = ""
             if _is_diablo(float(new_wd)):
-                diablo_note = " — ⚠ DIABLO QUADRANT (NE/E offshore flow)"
+                strong = _diablo_conditions(latest_raw)
+                if strong is False:
+                    diablo_note = (" — offshore sector (NE/E), but too humid or "
+                                   "light to be Diablo")
+                else:
+                    diablo_note = " — ⚠ DIABLO QUADRANT (NE/E offshore flow)"
             elif _is_diablo(float(old_wd)) and not _is_diablo(float(new_wd)):
                 diablo_note = " — shifting away from Diablo pattern"
             lines.append(
@@ -1113,6 +1238,9 @@ def compute_trends(grouped: dict[str, list[dict]]) -> Optional[str]:
         new_wp = latest_raw.get("windPattern")
         if domain == "weather" and old_wp and new_wp and old_wp != new_wp:
             diablo_flag = " ⚠" if new_wp == "diablo" else ""
+            if new_wp == "diablo" and _diablo_conditions(latest_raw) is False:
+                diablo_flag = (" (direction only: too humid or light to be Diablo; "
+                               "published before the label required dry, strong wind)")
             lines.append(f"  Wind pattern: {old_wp} → {new_wp}{diablo_flag}")
 
         # Zero discharge is not zero water, and the agent had been treating it
@@ -1668,6 +1796,9 @@ def gather_context(lookback_hours: float = 24.0,
         age = data_age_section(grouped)
         if age:
             sections.append(age)
+        alert_status = alert_status_section(grouped)
+        if alert_status:
+            sections.append(alert_status)
 
         for obs_type, records in grouped.items():
             log.info("  %s: %d observation(s)", obs_type, len(records))

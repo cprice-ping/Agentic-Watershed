@@ -31,6 +31,12 @@ zones>, so an alert being here means NWS issued it for Napa County.
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
+try:
+    from zoneinfo import ZoneInfo
+    _PACIFIC = ZoneInfo("America/Los_Angeles")
+except Exception:          # no tz database: give UTC rather than guess
+    _PACIFIC = None
+
 # Matches READING_MAX_AGE_HOURS in ATProto/publisher.py, which decides what
 # goes into activeAlerts. A separate deployment, so a separate copy.
 ALERT_MAX_AGE_HOURS = 6.0
@@ -101,3 +107,48 @@ def matches(event: str, names) -> bool:
     """
     low = (event or "").strip().lower()
     return any(low == n.lower() for n in names)
+
+
+def local_time(dt: datetime | None) -> str | None:
+    """'10:45 PM PST Dec 29', or UTC when there is no tz database."""
+    if dt is None:
+        return None
+    if _PACIFIC is None:
+        return dt.astimezone(timezone.utc).strftime("%H:%M UTC %b %d")
+    return dt.astimezone(_PACIFIC).strftime("%I:%M %p %Z %b %d").lstrip("0")
+
+
+def _span(minutes: float) -> str:
+    minutes = int(round(minutes))
+    h, m = divmod(abs(minutes), 60)
+    return f"{h} h {m} min" if h else f"{m} min"
+
+
+def alert_status(alert: dict, at: datetime) -> dict:
+    """Whether *alert* is in effect at *at*, decided here rather than by a model.
+
+    On 2026-12-30 the weather agent ran at 05:20 UTC (21:20 PST), was handed a
+    Flash Flood Warning with expires "2026-12-29T22:45:00-08:00", and wrote
+    "Flash Flood Warning (expired 12/29 22:45 PST)". It had 85 minutes left.
+    Synthesis repeated the claim an hour later, still before 22:45. Comparing a
+    UTC clock with a Pacific offset is the arithmetic that went wrong in
+    alerts_in_effect before; a model does it no better.
+
+    Returns status ("in effect" or "expired"), expires_local and ends_local in
+    Pacific time, and the minutes left until each, negative once passed.
+    """
+    expires = parse_iso(alert.get("expires"))
+    ends = parse_iso(alert.get("ends"))
+    out: dict = {"status": "expired" if expires is not None and expires < at
+                 else "in effect"}
+    if expires is not None:
+        left = (expires - at).total_seconds() / 60.0
+        out["expires_local"] = local_time(expires)
+        out["expires_in"] = (_span(left) if left >= 0
+                             else f"passed {_span(left)} ago")
+    if ends is not None:
+        left = (ends - at).total_seconds() / 60.0
+        out["ends_local"] = local_time(ends)
+        out["ends_in"] = (_span(left) if left >= 0
+                          else f"passed {_span(left)} ago")
+    return out
